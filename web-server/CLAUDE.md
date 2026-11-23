@@ -20,8 +20,18 @@ One worker on purpose: a single process is the one authority for game state.
   `nats-py` for JetStream, `slowapi` for rate limits, SQLite via `sqlite3`.
 - Frontend: static HTML, CSS and plain JavaScript, Apache ECharts for charts.
   No build step, no frontend framework.
-- `shared/team5_model.py` gives question 1's exact answer and question 2's expected
-  value. Import it; do not reimplement the math.
+- `shared/game_model.py` is the game's model. For a window [S, E) of whole seconds,
+  `q1(S, E)` gives question 1's exact answer and `q2_expected(S, E)` question 2's
+  expected value. Import it; do not reimplement the math. Scoring uses the server's
+  real counts; the model's numbers are shown only at Reveal.
+- The real Q1 and Q2 counts use the plain journal stamps (`ts_us`), exactly as the
+  counting rule in the root CLAUDE.md says: a start counts in the second its stamp falls
+  in and is never moved to another second or slot. Only `nats/check_starts.py` counts a
+  late-stamped C run for its own slot, and only to check the timers.
+- `shared/team5_model.py` is the report's model of the 17 project jobs and stays as it
+  is. The current schedule is V_NEW = `{**JOBS, **NEW_TIMES}` (two lines changed on
+  13 Nov: offsite-sync now at :30, db-maintenance on Sunday at 01:30). Build the Live
+  tab's scheduled ticks and next meetings from V_NEW, never from `JOBS` alone.
 
 ## App layout (create it like this)
 
@@ -29,14 +39,17 @@ One worker on purpose: a single process is the one authority for game state.
 web-server/
   app/
     main.py        FastAPI app, routes, startup/shutdown
-    ingest.py      durable JetStream consumer on jobs.> -> SQLite + in-memory views
+    ingest.py      durable JetStream consumer on jobs.> -> SQLite + in-memory views;
+                   stores each event id once (unique constraint) and ignores ids it
+                   already has, even after JetStream's 24 h duplicate window
     engine.py      game state machine, deadline, scoring (pure functions, tested)
     streams.py     /stream/live and /stream/game (SSE)
     security.py    sessions, PIN, rate limits, admin check
     db.py          schema and queries
   static/          index.html (Live + Game tabs), admin.html, js/, css/
   tests/
-  nats/            nats.conf, install-nats.ps1 (admin), setup_stream.py (JOBS stream + rights check)
+  nats/            nats.conf, install-nats.ps1 (admin), setup_stream.py (JOBS stream +
+                   rights check), check_starts.py (each start in a window stored once)
   requirements.txt
 ```
 

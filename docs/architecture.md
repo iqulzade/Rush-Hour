@@ -98,7 +98,8 @@ watermark passes Stop + 1 s; over 5 s shows a warning instead of a result.
 
 - One worker: a single authority for game state. SQLite suits low-to-medium traffic.
 - App modules: ingest (durable consumer, replays after restart), engine (states,
-  deadline, scoring), model (imports `team5_model.py`), streams (SSE), static web.
+  deadline, scoring), model (imports `game_model.py` for the game and `team5_model.py`
+  for the 17 jobs), streams (SSE), static web.
 - SSE, not WebSockets. Cloudflare cuts a response silent for 125 s; FastAPI's SSE
   pings after 15 s of silence. Messages carry `id` (for `Last-Event-ID`) and server
   time. No compression on stream routes.
@@ -175,6 +176,9 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
 3. **Cron server:** timers A, B, C and job-agent deployed; every start reaches the
    stream exactly once; stopping the agent for a minute loses nothing.
 4. **Web app:** FastAPI with the consumer, SQLite, both SSE streams, admin behind Access.
+   If Q1's model and log counts ever differ at Reveal, the page shows both and lists the
+   late stamp (each A or B start stamped outside its scheduled second: the second, the
+   stamp, the delay) and any scheduled second with no start. Never hide the difference.
 5. **Tabs:** Live tab first, then Game tab (states, rules, scoring, end charts).
 6. **Tests:** 10 full games with model == log for Q1 every time and C hitting about a
    third of its runs; 60 simulated players; restart app and stop agent mid-game; drop

@@ -1,2 +1,3 @@
 # Exact versions, installed in web-server\.venv (Python 3.12).
 nats-py==2.17.0
+pytest==9.2.0

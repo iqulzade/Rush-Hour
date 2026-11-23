@@ -28,17 +28,32 @@ has linger enabled (user units run without a login).
 
 - Follows the journal with `systemd.journal.Reader` (python3-systemd), both system
   units (the 17 project jobs, cron `CMD` lines) and `deploy`'s user units (A, B, C).
-- Turns each job start into `{id, job, kind, ts_us, host}` and publishes it to
+- Turns each job start into `{id, job, kind, ts_us, host}` (plus `note: "after boot"`
+  for a timer run within 10 min of a boot) and publishes it to
   `jobs.start.<kind>.<job>` on NATS 10.13.2.3:4222 (`kind` is `game` or `project`).
-- `ts_us` = the entry's `__REALTIME_TIMESTAMP`. Never the send time.
+- `ts_us` = the entry's `__REALTIME_TIMESTAMP`. Never the send time. The journal stamps
+  a start about 9 ms after its timer fires (systemd's own delay: 6–11 ms for 99% of A
+  starts on 23 Nov), so a C run that fires in the last ms of its slot is stamped in the
+  next slot. The game counts it there; only `web-server/nats/check_starts.py` counts such
+  a run for its own slot, to check the timers.
 - `id` = the journal cursor, also sent as the `Nats-Msg-Id` header (dedup).
 - Saves the last cursor to `~/rush/state/cursor` after each acknowledged publish and
-  resumes from it on start. The journal is the buffer.
-- Every second publishes `jobs.heartbeat` with "journal read up to t" (the watermark).
-- Before writing the matcher, look at real entries:
-  `journalctl --user -u game-a.service -o json -n 3` and the system journal for one
-  project job. Match on structured fields (unit name, `JOB_TYPE=start`), not on
-  message text. Reuse the parsing rules of `team5-collect`.
+  resumes from it on start; with no cursor it starts from local midnight. The journal
+  is the buffer. On SIGTERM it finishes the send in progress, so a stop sends nothing twice.
+- Every second publishes `jobs.heartbeat` with "journal read up to t" (the watermark)
+  and the number of duplicates the stream reported since the agent started.
+- Matching, checked on real entries (23 Nov; `job_agent.match()` and its tests in
+  `web-server/tests/`): one event per start. systemd: the "Starting ..." message
+  (MESSAGE_ID 7d4958e842da4a758f6c1cdc7b36dcc5); its "Finished ..." message also has
+  `JOB_TYPE=start`, so `JOB_TYPE` alone would count every start twice. cron: the
+  `(root) CMD (...)` line (team5-collect's rule), recognized by `SYSLOG_IDENTIFIER=CRON`
+  and `_UID=0` only, because some cron entries lack `_COMM` and `_SYSTEMD_UNIT`. Who
+  logged an entry is checked with trusted fields (`_PID`, `_UID`, `_SYSTEMD_*`).
+- The 17 project jobs and their names are the `JOBS` of `shared/team5_model.py`; a
+  test fails if the agent's names drift from them. A root cron line that is not in the
+  model is logged, never sent.
+- `python3 job_agent.py --scan FROM TO [game|project]` lists the starts the journal
+  holds in a window and sends nothing (for checks).
 - NATS credentials come from `~/rush/state/nats.env` (mode 600, created by the user).
   Never print or commit it.
 
@@ -48,7 +63,11 @@ has linger enabled (user units run without a login).
   It copies this folder to `~/rush` and runs `install.sh` as `deploy`.
 - `install.sh` must stay idempotent, refuse to run as root, and only touch `~/rush`
   and `~/.config/systemd/user`.
-- Check: `ssh cron rush-status` (pre-approved, read-only).
+- Check: `ssh cron rush-status` (pre-approved, read-only). Before each game, read its
+  list of A and B starts stamped over 100 ms late in the last hour: at 1000 ms a start
+  lands in the wrong second. Don't deploy during a game: a deploy's reload delayed
+  stamps by 0.1–0.5 s on 23 Nov. `rush-status` is root-owned, so the user reinstalls it
+  after a change.
 - `setup-root.sh` is for the user to run once as root. Never run or deploy it.
 
 ## Line endings

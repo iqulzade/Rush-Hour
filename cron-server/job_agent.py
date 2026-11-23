@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""job-agent: send every job start on 10.13.2.4 to the JOBS stream on 10.13.2.3.
+
+Runs as deploy's user unit job-agent.service and follows the systemd journal, which is
+the buffer: nothing is lost while NATS or the agent is down.
+  event      {id, job, kind, ts_us, host[, note]} on jobs.start.<kind>.<job>
+  ts_us      the entry's __REALTIME_TIMESTAMP (event time), never the send time
+  id         the journal cursor, also sent as Nats-Msg-Id, so the stream drops repeats
+  cursor     saved to ~/rush/state/cursor after each acknowledged publish; with none
+             saved, the agent starts from local midnight
+  heartbeat  every second on jobs.heartbeat: every start before watermark_us is in the
+             stream; it also counts the repeats the stream reported since the start
+The 17 project jobs are the JOBS of shared/team5_model.py (a test checks the names).
+
+Usage:
+  python3 job_agent.py                       run (what job-agent.service does)
+  python3 job_agent.py --scan FROM TO [KIND]
+      print the starts in [FROM, TO) and send nothing. FROM and TO are Unix seconds or
+      local times like 2026-11-23T17:00:00; KIND is game or project (default: both).
+"""
+
+import asyncio
+import json
+import logging
+import os
+import re
+import signal
+import socket
+import sys
+import time
+from collections import Counter, namedtuple
+from datetime import datetime
+from pathlib import Path
+
+log = logging.getLogger("job-agent")
+
+STARTING = "7d4958e842da4a758f6c1cdc7b36dcc5"   # systemd's "Starting <unit>..." message
+
+GAME_UNITS = {"game-a.service": "a", "game-b.service": "b", "game-c.service": "c"}
+
+TIMER_JOBS = {   # Ubuntu's systemd timers in the model, started by PID 1
+    "dpkg-db-backup.service": "dpkg-db-backup",
+    "sysstat-collect.service": "sysstat-collect",
+    "sysstat-rotate.service": "sysstat-rotate",
+    "sysstat-summary.service": "sysstat-summary",
+}
+
+TEAM_JOBS = {   # /etc/cron.d/team5, each "root /usr/local/bin/team5-job <name>"
+    "health-check", "db-backup", "db-maintenance", "offsite-sync",
+    "cert-renew", "shift-report", "weekly-report", "five-hour-test",
+}
+
+UBUNTU_CRON = {   # exact commands of Ubuntu's cron lines in the model
+    "cd / && run-parts --report /etc/cron.hourly": "cron-hourly",
+    "test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.daily; }": "cron-daily",
+    "test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.weekly; }": "cron-weekly",
+    "test -e /run/systemd/system || SERVICE_MODE=1 /sbin/e2scrub_all -A -r": "e2scrub-reap",
+    "test -e /run/systemd/system || SERVICE_MODE=1 /usr/libexec/e2fsprogs/e2scrub_all_cron":
+        "e2scrub-weekly",
+}
+
+NOT_IN_MODEL = {   # cron lines that exist on the server but are not among the 17 jobs
+    "test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.monthly; }",
+}
+
+CMD_RE = re.compile(r"^\((?P<user>[^)]*)\) CMD \((?P<cmd>.*)\)\s*$")   # as in team5-collect
+TEAM_JOB_RE = re.compile(r"team5-job\s+(\S+)")                         # as in team5-collect
+
+AFTER_BOOT_US = 10 * 60 * 1_000_000   # timer runs this soon after a boot: note "after boot"
+SAFETY_US = 500_000                   # journald stamps an entry a moment before it is readable
+EARLIEST_US = 1_600_000_000 * 1_000_000   # 2020: anything older is a units mistake
+
+Start = namedtuple("Start", "kind job ts_us cursor note")
+
+
+# ---- Which journal entries are job starts (pure functions, tested on Windows) ----------
+
+def text(value):
+    """A journal field as text. journalctl's JSON gives a list of byte values for text
+    that is not UTF-8, python-systemd gives bytes; a field logged twice is a list."""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    if isinstance(value, list):
+        if value and all(isinstance(x, int) for x in value):
+            return bytes(value).decode("utf-8", "replace")
+        return ""
+    return "" if value is None else str(value)
+
+
+def start(entry, kind, job, note=""):
+    return Start(kind, job, int(entry["__REALTIME_TIMESTAMP"]), text(entry["__CURSOR"]), note)
+
+
+def match(entry, uid):
+    """The job start this journal entry records.
+
+    Returns (Start, None) for a start, (None, problem) for a root cron command that is
+    not in the model, and (None, None) for everything else. Exactly one entry counts
+    per start: systemd's "Starting ..." message (its "Finished ..." message carries
+    JOB_TYPE=start too) or cron's "(root) CMD (...)" line. Who logged the entry is
+    checked with fields the logging process cannot set itself (_PID, _UID, _SYSTEMD_*).
+    """
+    def get(key):
+        return text(entry.get(key))
+
+    if get("MESSAGE_ID") == STARTING:
+        unit = get("USER_UNIT")
+        if (unit in GAME_UNITS and get("_UID") == uid
+                and get("_SYSTEMD_UNIT") == f"user@{uid}.service"
+                and get("_SYSTEMD_USER_UNIT") == "init.scope"):
+            return start(entry, "game", GAME_UNITS[unit]), None
+        unit = get("UNIT")
+        if unit in TIMER_JOBS and get("_PID") == "1" and get("_UID") == "0":
+            after_boot = int(entry["__MONOTONIC_TIMESTAMP"]) < AFTER_BOOT_US
+            return start(entry, "project", TIMER_JOBS[unit], "after boot" if after_boot else ""), None
+        return None, None
+
+    # Some cron entries lack _COMM and _SYSTEMD_UNIT (the process ended before journald
+    # looked), so cron is recognized by its identifier and _UID only, as team5-collect does.
+    if get("SYSLOG_IDENTIFIER") != "CRON" or get("_UID") != "0":
+        return None, None
+    m = CMD_RE.match(get("MESSAGE"))
+    if not m or m.group("user") != "root":
+        return None, None
+    cmd = m.group("cmd")
+    if cmd in UBUNTU_CRON:
+        return start(entry, "project", UBUNTU_CRON[cmd]), None
+    if cmd in NOT_IN_MODEL:
+        return None, None
+    team = TEAM_JOB_RE.search(cmd)
+    if team and team.group(1) in TEAM_JOBS:
+        return start(entry, "project", team.group(1)), None
+    return None, f"root cron command not in the model, not sent: {cmd}"
+
+
+def event(s, host):
+    e = {"id": s.cursor, "job": s.job, "kind": s.kind, "ts_us": s.ts_us, "host": host}
+    if s.note:
+        e["note"] = s.note
+    return e
+
+
+def subject(s):
+    return f"jobs.start.{s.kind}.{s.job}"
+
+
+def sane(s, now_us):
+    """A timestamp in seconds or from the future means a bug: refuse to send it."""
+    return EARLIEST_US < s.ts_us <= now_us + 60 * 1_000_000
+
+
+def now_us():
+    return time.time_ns() // 1000
+
+
+def local(ts_us):
+    t = datetime.fromtimestamp(ts_us // 1_000_000)
+    return t.replace(microsecond=ts_us % 1_000_000)
+
+
+# ---- The journal (runs only on 10.13.2.4) ----------------------------------------------
+
+def open_journal():
+    """python-systemd's Reader, with the fields kept raw like journalctl's JSON: text
+    stays text and both timestamps stay integers in microseconds (the default
+    converters turn them into datetime objects and UUIDs)."""
+    from systemd import journal
+    raw = {
+        "MESSAGE_ID": bytes.decode,
+        "_PID": bytes.decode,
+        "_UID": bytes.decode,
+        "__REALTIME_TIMESTAMP": int,
+        "__MONOTONIC_TIMESTAMP": lambda m: int(m[0]),
+    }
+    return journal.Reader(converters=raw)
+
+
+def read_cursor(path):
+    try:
+        return path.read_text().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def save_cursor(path, cursor):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(cursor + "\n")
+    os.replace(tmp, path)   # atomic: the file is always a whole cursor
+
+
+def position(reader, cursor_file):
+    """Put the reader just after the saved cursor, or at local midnight without one."""
+    saved = read_cursor(cursor_file)
+    if not saved:
+        midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        reader.seek_realtime(midnight.timestamp())
+        log.info("no saved cursor: starting from %s", midnight.isoformat())
+        return
+    reader.seek_cursor(saved)
+    first = reader.get_next()
+    if first and not reader.test_cursor(saved):
+        reader.get_previous()   # the saved entry is gone from the journal: keep this one
+        log.warning("saved cursor no longer in the journal: resuming at the next entry")
+    else:
+        log.info("resuming after the saved cursor")
+
+
+# ---- Sending ----------------------------------------------------------------------------
+
+class Agent:
+    def __init__(self, js, reader, cursor_file, host, uid):
+        self.js, self.reader, self.cursor_file = js, reader, cursor_file
+        self.host, self.uid = host, uid
+        self.started_us = now_us()
+        self.watermark_us = 0
+        self.published = 0
+        self.duplicates = 0
+        self.counts = Counter()
+        self.problems = set()
+        self.stopping = asyncio.Event()
+
+    async def publish(self, s):
+        """Send one start and wait for the stream's ack, retrying the same start until
+        it is acknowledged; only then save its cursor. False: stopped before the ack."""
+        data = json.dumps(event(s, self.host), separators=(",", ":")).encode()
+        wait = 1
+        while True:
+            try:
+                ack = await self.js.publish(subject(s), data, timeout=5, stream="JOBS",
+                                            headers={"Nats-Msg-Id": s.cursor})
+                break
+            except Exception as e:   # NATS down or slow: the journal keeps our place
+                if self.stopping.is_set():
+                    return False
+                log.warning("publish failed (%s), retrying in %d s", type(e).__name__, wait)
+                await asyncio.sleep(wait)
+                wait = min(wait * 2, 30)
+        if ack.duplicate:
+            self.duplicates += 1
+            log.warning("the stream already had %s %s at %s (duplicate %d)",
+                        s.kind, s.job, local(s.ts_us), self.duplicates)
+        self.published += 1
+        self.counts[s.kind] += 1
+        save_cursor(self.cursor_file, s.cursor)
+        return True
+
+    async def follow(self):
+        loop = asyncio.get_running_loop()
+        caught_up = False
+        while not self.stopping.is_set():
+            checked_us = now_us()
+            entry = self.reader.get_next()
+            while entry:
+                s, problem = match(entry, self.uid)
+                if problem and problem not in self.problems:
+                    self.problems.add(problem)
+                    log.warning(problem)
+                if s:
+                    if not sane(s, now_us()):
+                        raise SystemExit(f"refusing a start with a bad timestamp: {s}")
+                    if not await self.publish(s):
+                        return
+                if self.stopping.is_set():
+                    return
+                checked_us = now_us()
+                entry = self.reader.get_next()
+            # Every entry stamped before checked_us has been read and its start sent.
+            self.watermark_us = max(self.watermark_us, checked_us - SAFETY_US)
+            if not caught_up:
+                caught_up = True
+                log.info("caught up: sent %d game and %d project starts, %d duplicates",
+                         self.counts["game"], self.counts["project"], self.duplicates)
+            await loop.run_in_executor(None, self.reader.wait, 1.0)
+
+    async def heartbeat(self):
+        while not self.stopping.is_set():
+            if self.watermark_us:
+                beat = {"watermark_us": self.watermark_us, "host": self.host,
+                        "published": self.published, "duplicates": self.duplicates,
+                        "agent_start_us": self.started_us}
+                try:
+                    await self.js.publish("jobs.heartbeat", timeout=5, stream="JOBS",
+                                          payload=json.dumps(beat, separators=(",", ":")).encode())
+                except Exception as e:
+                    log.warning("heartbeat not sent (%s)", type(e).__name__)
+            try:
+                await asyncio.wait_for(self.stopping.wait(), timeout=1.0)
+            except asyncio.TimeoutError:
+                pass
+
+
+async def run():
+    import nats
+
+    url, user, password = (os.environ.get(k, "") for k in ("NATS_URL", "NATS_USER", "NATS_PASSWORD"))
+    if not (url and user and password):
+        sys.exit("NATS_URL, NATS_USER and NATS_PASSWORD must be set (~/rush/state/nats.env)")
+
+    async def on_error(e):
+        log.warning("NATS error: %s", type(e).__name__)
+
+    async def on_disconnect():
+        log.warning("NATS disconnected")
+
+    async def on_reconnect():
+        log.info("NATS reconnected")
+
+    while True:
+        try:
+            nc = await nats.connect(url, user=user, password=password, name="job-agent",
+                                    inbox_prefix="_INBOX_agent", connect_timeout=5,
+                                    allow_reconnect=True, max_reconnect_attempts=-1,
+                                    reconnect_time_wait=2, error_cb=on_error,
+                                    disconnected_cb=on_disconnect, reconnected_cb=on_reconnect)
+            break
+        except Exception as e:
+            log.warning("cannot reach NATS at %s (%s), retrying in 5 s", url, type(e).__name__)
+            await asyncio.sleep(5)
+    log.info("connected to NATS at %s as %s", url, user)
+
+    cursor_file = Path.home() / "rush" / "state" / "cursor"
+    reader = open_journal()
+    position(reader, cursor_file)
+    agent = Agent(nc.jetstream(), reader, cursor_file, socket.gethostname(), str(os.getuid()))
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, agent.stopping.set)   # finish the current send, then stop
+    try:
+        await asyncio.gather(agent.follow(), agent.heartbeat())
+    finally:
+        agent.stopping.set()
+        await nc.drain()
+        log.info("stopped: sent %d starts since %s, %d duplicates",
+                 agent.published, local(agent.started_us), agent.duplicates)
+
+
+# ---- --scan: what the journal holds, without sending ------------------------------------
+
+def parse_time(value):
+    """Unix seconds, or a local time like 2026-11-23T17:00:00."""
+    try:
+        return float(value)
+    except ValueError:
+        return datetime.fromisoformat(value).astimezone().timestamp()
+
+
+def scan(frm, to, kind=None):
+    reader = open_journal()
+    reader.seek_realtime(frm)
+    lo, hi = int(frm * 1_000_000), int(to * 1_000_000)
+    uid = str(os.getuid())
+    counts, problems = Counter(), Counter()
+    for entry in reader:
+        ts = int(entry["__REALTIME_TIMESTAMP"])
+        if ts >= hi + 5_000_000:   # entries come in time order; read a little past TO
+            break
+        if not lo <= ts < hi:
+            continue
+        s, problem = match(entry, uid)
+        if problem:
+            problems[problem] += 1
+        if s and kind in (None, s.kind):
+            counts[(s.kind, s.job)] += 1
+            print(f"{local(s.ts_us):%Y-%m-%d %H:%M:%S.%f}  {s.ts_us}  {s.kind:7}  {s.job}"
+                  + (f"  ({s.note})" if s.note else ""))
+    print(f"\n== starts in [{local(lo)}, {local(hi)}): {sum(counts.values())}")
+    for (k, job), n in sorted(counts.items()):
+        print(f"{n:7d}  {k:7}  {job}")
+    for problem, n in sorted(problems.items()):
+        print(f"{n:7d}  {problem}")
+
+
+def main(argv):
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s",
+                        stream=sys.stdout if len(argv) == 1 else sys.stderr)
+    if len(argv) == 1:
+        asyncio.run(run())
+    elif argv[1] == "--scan" and len(argv) in (4, 5) and (len(argv) == 4 or argv[4] in ("game", "project")):
+        scan(parse_time(argv[2]), parse_time(argv[3]), argv[4] if len(argv) == 5 else None)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

@@ -1,0 +1,181 @@
+"""job_agent.match() on real journal entries from 10.13.2.4 and on variations of them.
+
+journal_samples.jsonl holds 11 entries recorded by cron-server/inspect-journal.sh on
+23 Nov 2026: two game-a starts, one sysstat-collect run and three cron lines.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+import job_agent as ja
+import team5_model
+
+UID = "1001"   # deploy on 10.13.2.4
+SAMPLES = [json.loads(line) for line in
+           (Path(__file__).with_name("journal_samples.jsonl")).read_text().splitlines()]
+GAME_START, GAME_FINISHED, _, _, SYS_FINISHED_OLD, SYS_START, SYS_DEACTIVATED, \
+    SYS_FINISHED, CRON_HOURLY, CRON_HEALTH, CRON_HEALTH_SH = SAMPLES
+
+
+def starts(entries):
+    return [s for s in (ja.match(e, UID)[0] for e in entries) if s]
+
+
+def cron(command, user="root", **changes):
+    """A real cron entry with another command (the one without _COMM/_SYSTEMD_UNIT)."""
+    return {**CRON_HOURLY, "MESSAGE": f"({user}) CMD ({command})", **changes}
+
+
+# ---- Real entries -----------------------------------------------------------------------
+
+def test_real_entries_give_one_start_each():
+    got = [(s.kind, s.job, s.ts_us, s.note) for s in starts(SAMPLES)]
+    assert got == [
+        ("game", "a", 1795440434008835, ""),
+        ("game", "a", 1795440438009828, ""),
+        ("project", "sysstat-collect", 1795440000056790, ""),
+        ("project", "cron-hourly", 1795439821151910, ""),
+        ("project", "health-check", 1795440001148477, ""),
+        ("project", "health-check", 1795440301352702, ""),
+    ]
+
+
+def test_finished_and_deactivated_messages_are_not_starts():
+    # "Finished ..." carries JOB_TYPE=start as well; counting it would double every count
+    for e in (GAME_FINISHED, SYS_FINISHED_OLD, SYS_DEACTIVATED, SYS_FINISHED):
+        assert e.get("JOB_TYPE") in ("start", None)
+        assert ja.match(e, UID) == (None, None)
+
+
+def test_id_is_the_cursor_and_time_is_the_journal_stamp():
+    s = ja.match(GAME_START, UID)[0]
+    assert s.cursor == GAME_START["__CURSOR"]
+    assert s.ts_us == int(GAME_START["__REALTIME_TIMESTAMP"])   # not _SOURCE_REALTIME_TIMESTAMP
+
+
+def test_cron_entry_without_process_fields_still_counts():
+    assert "_COMM" not in CRON_HOURLY and "_SYSTEMD_UNIT" not in CRON_HOURLY
+    assert ja.match(CRON_HOURLY, UID)[0].job == "cron-hourly"
+    assert ja.match(CRON_HEALTH_SH, UID)[0].job == "health-check"   # logged by sh, not cron
+
+
+# ---- The 17 jobs and their names --------------------------------------------------------
+
+def test_the_17_names_are_the_models_jobs():
+    team, ubuntu, timers = ja.TEAM_JOBS, set(ja.UBUNTU_CRON.values()), set(ja.TIMER_JOBS.values())
+    assert (len(team), len(ubuntu), len(timers)) == (8, 5, 4)
+    assert not (team & ubuntu or team & timers or ubuntu & timers)
+    assert team | ubuntu | timers == set(team5_model.JOBS)
+
+
+@pytest.mark.parametrize("command,job", list(ja.UBUNTU_CRON.items()))
+def test_ubuntu_cron_lines_get_the_models_names(command, job):
+    assert ja.match(cron(command), UID)[0].job == job
+
+
+@pytest.mark.parametrize("job", sorted(ja.TEAM_JOBS))
+def test_team_jobs(job):
+    s = ja.match(cron(f"/usr/local/bin/team5-job {job}"), UID)[0]
+    assert (s.kind, s.job, s.note) == ("project", job, "")
+
+
+@pytest.mark.parametrize("unit,job", list(ja.TIMER_JOBS.items()))
+def test_timer_jobs(unit, job):
+    assert ja.match({**SYS_START, "UNIT": unit}, UID)[0].job == job
+
+
+@pytest.mark.parametrize("unit,job", list(ja.GAME_UNITS.items()))
+def test_game_jobs(unit, job):
+    s = ja.match({**GAME_START, "USER_UNIT": unit}, UID)[0]
+    assert (s.kind, s.job, ja.subject(s)) == ("game", job, f"jobs.start.game.{job}")
+
+
+# ---- Not in the model, unknown, or forged -----------------------------------------------
+
+def test_monthly_line_is_ignored_quietly():
+    command = "test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.monthly; }"
+    assert ja.match(cron(command), UID) == (None, None)
+
+
+@pytest.mark.parametrize("command", [
+    "/usr/local/bin/team5-job new-job",            # a team job the model does not have
+    "/usr/local/bin/something-else --flag",        # a root cron line nobody told us about
+    "cd / && run-parts --report /etc/cron.hourly2",
+])
+def test_unknown_root_cron_lines_are_reported_not_sent(command):
+    s, problem = ja.match(cron(command), UID)
+    assert s is None and command in problem
+
+
+@pytest.mark.parametrize("entry", [
+    {**GAME_START, "_UID": "1000"},                          # another user's process
+    {**GAME_START, "_SYSTEMD_UNIT": "cron.service"},         # not deploy's systemd
+    {**GAME_START, "_SYSTEMD_USER_UNIT": "game-b.service"},  # a process inside a unit
+    {**SYS_START, "_PID": "4242"},                           # not PID 1
+    {**SYS_START, "_UID": "1001"},
+    cron("/usr/local/bin/team5-job health-check", _UID="1001"),   # logger -t CRON by a user
+    cron("/usr/local/bin/team5-job health-check", user="deploy"),
+    {**CRON_HEALTH, "SYSLOG_IDENTIFIER": "cron"},
+])
+def test_forged_or_foreign_entries_are_ignored(entry):
+    assert ja.match(entry, UID) == (None, None)
+
+
+@pytest.mark.parametrize("entry", [
+    {**SYS_START, "UNIT": "e2scrub_reap.service"},   # runs at boot; not the model's e2scrub-reap
+    {**SYS_START, "UNIT": "fwupd-refresh.service"},  # Ubuntu timer outside the model
+    {**SYS_START, "UNIT": "game-a.service"},         # A is a user unit, never a system one
+    {**GAME_START, "USER_UNIT": "job-agent.service"},
+])
+def test_other_units_are_ignored(entry):
+    assert ja.match(entry, UID) == (None, None)
+
+
+# ---- "after boot" -----------------------------------------------------------------------
+
+@pytest.mark.parametrize("since_boot_s,note", [(5, "after boot"), (599, "after boot"),
+                                                (600, ""), (30171, "")])
+def test_timer_runs_soon_after_boot_are_marked(since_boot_s, note):
+    entry = {**SYS_START, "__MONOTONIC_TIMESTAMP": str(since_boot_s * 1_000_000)}
+    assert ja.match(entry, UID)[0].note == note
+
+
+def test_only_timer_runs_get_the_mark():
+    soon = {"__MONOTONIC_TIMESTAMP": "5000000"}
+    assert ja.match({**GAME_START, **soon}, UID)[0].note == ""
+    assert ja.match({**CRON_HEALTH, **soon}, UID)[0].note == ""
+
+
+# ---- The event ---------------------------------------------------------------------------
+
+def test_event_fields():
+    s = ja.match(CRON_HEALTH, UID)[0]
+    assert ja.event(s, "ubuntu-server") == {
+        "id": CRON_HEALTH["__CURSOR"], "job": "health-check", "kind": "project",
+        "ts_us": 1795440001148477, "host": "ubuntu-server"}
+    assert ja.subject(s) == "jobs.start.project.health-check"
+    boot = ja.match({**SYS_START, "__MONOTONIC_TIMESTAMP": "5000000"}, UID)[0]
+    assert ja.event(boot, "h")["note"] == "after boot"
+
+
+def test_subjects_are_plain_nats_tokens():
+    jobs = set(team5_model.JOBS) | set(ja.GAME_UNITS.values())
+    for job in jobs:
+        assert job and all(c.isalnum() or c == "-" for c in job), job
+
+
+def test_timestamps_in_seconds_or_from_the_future_are_refused():
+    s = ja.match(GAME_START, UID)[0]
+    now = s.ts_us + 1_000_000
+    assert ja.sane(s, now)
+    assert not ja.sane(s._replace(ts_us=s.ts_us // 1_000_000), now)        # seconds, not us
+    assert not ja.sane(s._replace(ts_us=now + 120 * 1_000_000), now)
+
+
+def test_text_of_odd_fields():
+    assert ja.text([104, 105]) == "hi"          # journalctl JSON: bytes as a list
+    assert ja.text(b"hi") == "hi"               # python-systemd: bytes
+    assert ja.text(["a", "b"]) == ""            # a field logged twice
+    assert ja.text(None) == ""

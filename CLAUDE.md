@@ -42,7 +42,8 @@ cron-server/              runs on 10.13.2.4 (Linux)         -> see cron-server/C
   setup-root.sh           one-time setup, run BY A HUMAN as root, never by Claude
   rush-status             read-only status script, installed root-owned by setup
 deploy/cron.ps1           copies cron-server/ to 10.13.2.4 and runs install.sh
-shared/                   team5_model.py (the model), used by the web app
+shared/                   game_model.py (the game's Q1, Q2) and team5_model.py (the
+                          report's model of the 17 jobs), used by the web app
 ```
 
 ## Game jobs (all systemd user units under `deploy`, `AccuracySec=1us`)
