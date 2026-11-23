@@ -36,6 +36,7 @@ web-server/
     db.py          schema and queries
   static/          index.html (Live + Game tabs), admin.html, js/, css/
   tests/
+  nats/            nats.conf, install-nats.ps1 (admin), setup_stream.py (JOBS stream + rights check)
   requirements.txt
 ```
 

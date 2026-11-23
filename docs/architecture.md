@@ -92,7 +92,7 @@ watermark passes Stop + 1 s; over 5 s shows a warning instead of a result.
 |---|---|---|---|
 | cloudflared | Windows service | outbound only | Cloudflare |
 | FastAPI app (uvicorn, 1 worker) | Windows service (WinSW), account `svc-rushhour` | 127.0.0.1:8000 | cloudflared |
-| nats-server + JetStream | Windows service | 10.13.2.3:4222 | 10.13.2.4 and localhost |
+| nats-server + JetStream | Windows service (LocalService) | 10.13.2.3:4222 | 10.13.2.4 and localhost |
 | SQLite (WAL) | file | – | the app |
 | NATS monitoring | – | 127.0.0.1:8222 | localhost |
 
@@ -152,9 +152,15 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
 - Runtime data flows one way: only job-agent connects, to NATS on 10.13.2.3:4222.
 - Deploy SSH: from 10.13.2.3 to `deploy@10.13.2.4`, no sudo, passphrase-protected key
   held in the Windows ssh-agent of the developer's own account, never the app's.
-- Firewalls: 10.13.2.3 allows 4222 inbound only from 10.13.2.4. 10.13.2.4 allows SSH
+- Firewalls: OPNsense (10.13.2.1) is the only way into 10.13.2.0/29. A floating rule
+  there blocks TCP 4222 to 10.13.2.3 in both directions, so only 10.13.2.4 (on the same
+  switch) can reach NATS; the Windows firewall on 10.13.2.3 is off. 10.13.2.4 allows SSH
   and NTP only from 10.13.2.3 (plus your own admin access).
-- NATS users: the agent may only publish to `jobs.>`; the app may only read.
+- 10.13.2.3 is also the domain controller of baysarb.com (BYSRB-DC01), so our services
+  run with the fewest rights possible: nats-server as LocalService, never LocalSystem.
+- NATS users: `agent` may only publish to `jobs.>`; `app` may only read the `JOBS`
+  stream; `admin` is for one-time setup. Each user has its own reply prefix
+  (`_INBOX_<user>`), so none can read another's replies.
 - Admin page: own hostname behind Cloudflare Access (team emails) plus an app token.
 - Players: only nicknames and answers stored; deleted after the presentation.
 - Secrets: service environment variables and `~/rush/state/nats.env` (mode 600),

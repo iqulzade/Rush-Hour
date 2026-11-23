@@ -38,12 +38,15 @@ It creates `deploy` (no sudo, in `systemd-journal`, linger on), installs the key
 `/usr/local/bin/rush-status`, makes chrony serve 10.13.2.3 and adds firewall rules.
 Add a rule for your own admin access before `ufw enable`.
 
-Then, as `deploy`, create the NATS credentials file:
+Then, as `deploy` (`sudo -iu deploy`), create the NATS credentials file with the agent
+password you set with `install-nats.ps1` in step 3. `read -s` keeps the password off
+the screen and out of the shell history:
 
 ```bash
 mkdir -p ~/rush/state && chmod 700 ~/rush/state
-printf 'NATS_URL=nats://10.13.2.3:4222\nNATS_USER=agent\nNATS_PASSWORD=...\n' > ~/rush/state/nats.env
-chmod 600 ~/rush/state/nats.env
+read -rs -p 'agent password: ' P; echo
+(umask 077; printf 'NATS_URL=nats://10.13.2.3:4222\nNATS_USER=agent\nNATS_PASSWORD=%s\n' "$P" > ~/rush/state/nats.env); unset P
+ls -l ~/rush/state/nats.env   # must show -rw-------
 ```
 
 ## 3. Prepare 10.13.2.3 (as administrator)
@@ -53,10 +56,20 @@ chmod 600 ~/rush/state/nats.env
   `powershell -File deploy\time-sync.ps1`. Check with
   `w32tm /stripchart /computer:10.13.2.4 /samples:10 /dataonly` (no admin needed):
   once it settles, every offset is within ±1 ms.
-- Firewall: allow inbound TCP 4222 from 10.13.2.4 only.
+- Firewall: the Windows firewall stays off (this server is also the domain controller).
+  On OPNsense, a floating rule blocks TCP 4222 to 10.13.2.3 (direction any, quick), so
+  only 10.13.2.4, on the same switch, can reach NATS.
 - Service account `svc-rushhour` for the app (not your own account).
-- Install Python 3.12, Git, nats-server and cloudflared; Claude will write the service
-  configs, you install them as services (admin rights).
+- Install Python 3.12 (`pymanager install 3.12`; here `py` is the old launcher), Git,
+  nats-server and cloudflared; Claude will write the service configs, you install them
+  as services (admin rights). Python packages for the tools:
+  `python -m venv web-server\.venv`, then
+  `web-server\.venv\Scripts\python -m pip install -r web-server\requirements.txt`.
+- NATS: put `nats-server.exe` in `C:\nats\`. In a PowerShell opened as administrator,
+  run `powershell -File web-server\nats\install-nats.ps1` (asks for the agent, app and
+  admin passwords). Then run
+  `web-server\.venv\Scripts\python web-server\nats\setup_stream.py`: it creates the
+  `JOBS` stream and checks each user's rights; every check must pass.
 
 ## 4. Start Claude Code
 
