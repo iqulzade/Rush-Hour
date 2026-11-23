@@ -4,7 +4,10 @@ journal_samples.jsonl holds 11 entries recorded by cron-server/inspect-journal.s
 23 Nov 2026: two game-a starts, one sysstat-collect run and three cron lines.
 """
 
+import asyncio
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -179,3 +182,96 @@ def test_text_of_odd_fields():
     assert ja.text(b"hi") == "hi"               # python-systemd: bytes
     assert ja.text(["a", "b"]) == ""            # a field logged twice
     assert ja.text(None) == ""
+
+
+# ---- the journal filter and the event-driven loop -----------------------------------------
+
+def passes_journal_matches(entry):
+    """JOURNAL_MATCHES as the journal applies them: any group; in it, every field; any value."""
+    return any(all(ja.text(entry.get(field)) in values for field, values in group.items())
+               for group in ja.JOURNAL_MATCHES)
+
+
+def test_the_journal_filter_keeps_every_real_start_and_drops_the_rest():
+    starts = [e for e in SAMPLES if ja.match(e, UID)[0]]
+    others = [e for e in SAMPLES if not ja.match(e, UID)[0]]
+    assert len(starts) == 6 and all(passes_journal_matches(e) for e in starts)
+    assert len(others) == 5 and not any(passes_journal_matches(e) for e in others)
+
+
+class FakeJournal:
+    """Entries shared by several readers, each with its own position, like the journal."""
+
+    def __init__(self):
+        self.entries = []
+
+    def append(self, *entries):
+        self.entries.extend(entries)
+
+    def reader(self):
+        return FakeReader(self)
+
+
+class FakeReader:
+    """A reader whose wait() only sleeps: journald's change signal never comes, so new
+    entries are found only by looking, which is the case follow() must handle."""
+
+    def __init__(self, journal):
+        self.journal, self.pos, self.processed = journal, 0, 0
+
+    def seek_tail(self):
+        self.pos = len(self.journal.entries)
+
+    def get_previous(self):
+        return {}
+
+    def wait(self, timeout):
+        time.sleep(timeout)
+
+    def process(self):
+        self.processed += 1
+
+    def get_next(self):
+        if self.pos < len(self.journal.entries):
+            self.pos += 1
+            return self.journal.entries[self.pos - 1]
+        return {}
+
+
+class FakeStream:
+    def __init__(self):
+        self.sent = []
+
+    async def publish(self, subject, data, timeout=None, stream=None, headers=None):
+        self.sent.append((subject, time.monotonic()))
+        return type("Ack", (), {"duplicate": False})()
+
+
+def test_follow_reads_new_starts_within_one_look_without_journalds_signal(tmp_path):
+    game = [e for e in SAMPLES if ja.match(e, UID)[0] and ja.match(e, UID)[0].kind == "game"]
+    journal, js = FakeJournal(), FakeStream()
+    main = journal.reader()
+    agent = ja.Agent(js, main, tmp_path / "cursor", "ubuntu-server", UID, open_watch=journal.reader)
+
+    async def scenario():
+        task = asyncio.create_task(agent.follow())
+        await asyncio.sleep(0.1)                # caught up; the watcher thread is looking
+        added = time.monotonic()
+        journal.append(*game)
+
+        async def all_sent():
+            while len(js.sent) < len(game):
+                await asyncio.sleep(0.001)
+        await asyncio.wait_for(all_sent(), 1)
+        latency = js.sent[-1][1] - added
+        agent.stopping.set()
+        journal.append({"MESSAGE": "not a start"})   # the watcher sees it and wakes follow()
+        await asyncio.wait_for(task, 3)
+        return latency
+
+    latency = asyncio.run(scenario())
+    assert [subject for subject, _ in js.sent] == ["jobs.start.game.a"] * len(game)
+    assert latency < ja.LOOK_S + 0.05           # within one look, not journald's 0.4 s
+    assert main.processed >= 1 and agent.watermark_us > 0
+    assert (tmp_path / "cursor").read_text().strip() == game[-1]["__CURSOR"]
+    assert not any(t.name == "journal-watch" and t.is_alive() for t in threading.enumerate())

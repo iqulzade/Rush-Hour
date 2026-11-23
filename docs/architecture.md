@@ -66,7 +66,9 @@ Only runs jobs and reports them; never takes runtime commands from the web serve
 
 Path of one start: journal entry → job-agent → NATS on 10.13.2.3:4222 → JetStream
 on disk → app consumer → SQLite and live views → SSE through cloudflared.
-Budget for the first four steps: 50 ms; the admin page shows each event's age.
+Budget for the first four steps: 50 ms at p99 (measured 23 Nov: median 18 ms, p99 38 ms,
+max 70 ms; journald announces new entries late, so job-agent looks every 30 ms); the
+admin page shows each event's age.
 
 | Option | Fit |
 |---|---|

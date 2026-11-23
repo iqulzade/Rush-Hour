@@ -27,6 +27,7 @@ import re
 import signal
 import socket
 import sys
+import threading
 import time
 from collections import Counter, namedtuple
 from datetime import datetime
@@ -63,11 +64,23 @@ NOT_IN_MODEL = {   # cron lines that exist on the server but are not among the 1
     "test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.monthly; }",
 }
 
+# The journal's own filter, so the reader only sees entries that can be starts: the
+# "Starting" messages of the game units and the 4 timers, and cron's lines. Groups are
+# joined with OR; in a group, different fields with AND and values of a field with OR.
+# match() still decides, using the trusted fields; a test checks that no real start
+# is filtered out.
+JOURNAL_MATCHES = (
+    {"MESSAGE_ID": (STARTING,), "USER_UNIT": tuple(sorted(GAME_UNITS))},
+    {"MESSAGE_ID": (STARTING,), "UNIT": tuple(sorted(TIMER_JOBS))},
+    {"SYSLOG_IDENTIFIER": ("CRON",)},
+)
+
 CMD_RE = re.compile(r"^\((?P<user>[^)]*)\) CMD \((?P<cmd>.*)\)\s*$")   # as in team5-collect
 TEAM_JOB_RE = re.compile(r"team5-job\s+(\S+)")                         # as in team5-collect
 
 AFTER_BOOT_US = 10 * 60 * 1_000_000   # timer runs this soon after a boot: note "after boot"
 SAFETY_US = 500_000                   # journald stamps an entry a moment before it is readable
+LOOK_S = 0.03                         # the watcher thread looks at the journal this often
 EARLIEST_US = 1_600_000_000 * 1_000_000   # 2020: anything older is a units mistake
 
 Start = namedtuple("Start", "kind job ts_us cursor note")
@@ -160,10 +173,11 @@ def local(ts_us):
 
 # ---- The journal (runs only on 10.13.2.4) ----------------------------------------------
 
-def open_journal():
+def open_journal(matched=True):
     """python-systemd's Reader, with the fields kept raw like journalctl's JSON: text
     stays text and both timestamps stay integers in microseconds (the default
-    converters turn them into datetime objects and UUIDs)."""
+    converters turn them into datetime objects and UUIDs). With `matched`, it only
+    returns entries JOURNAL_MATCHES lets through."""
     from systemd import journal
     raw = {
         "MESSAGE_ID": bytes.decode,
@@ -172,7 +186,13 @@ def open_journal():
         "__REALTIME_TIMESTAMP": int,
         "__MONOTONIC_TIMESTAMP": lambda m: int(m[0]),
     }
-    return journal.Reader(converters=raw)
+    reader = journal.Reader(converters=raw)
+    if matched:
+        for i, group in enumerate(JOURNAL_MATCHES):
+            if i:
+                reader.add_disjunction()
+            reader.add_match(*(f"{field}={value}" for field, values in group.items() for value in values))
+    return reader
 
 
 def read_cursor(path):
@@ -208,9 +228,10 @@ def position(reader, cursor_file):
 # ---- Sending ----------------------------------------------------------------------------
 
 class Agent:
-    def __init__(self, js, reader, cursor_file, host, uid):
+    def __init__(self, js, reader, cursor_file, host, uid, open_watch=None):
         self.js, self.reader, self.cursor_file = js, reader, cursor_file
         self.host, self.uid = host, uid
+        self.open_watch = open_watch or open_journal   # the watcher thread's own reader
         self.started_us = now_us()
         self.watermark_us = 0
         self.published = 0
@@ -245,32 +266,72 @@ class Agent:
         return True
 
     async def follow(self):
+        """Send every start within about LOOK_S of its journal stamp, cheaply.
+
+        journald's "journal changed" signal comes up to 0.5 s after a write (measured
+        with pickup_probe.py, 23 Nov), so waiting for it, or for the journal's file
+        descriptor, delays every start by about 0.4 s. A watcher thread with its own
+        reader therefore looks every LOOK_S (reader.wait with that ceiling, so the
+        signal also wakes it) and wakes this coroutine only when it finds a new entry.
+        Waking the event loop for every look cost about 3 % CPU here; this way it wakes
+        two or three times a second. This coroutine reads every new entry with its own
+        reader (process() first, so a new journal file after a rotation is noticed;
+        then get_next() until empty) and awaits each start's ack. The two readers are
+        never shared between threads, and no journal call on the event loop waits. The
+        flag is cleared before each pass, so a change during a send starts another."""
         loop = asyncio.get_running_loop()
-        caught_up = False
-        while not self.stopping.is_set():
-            checked_us = now_us()
-            entry = self.reader.get_next()
-            while entry:
-                s, problem = match(entry, self.uid)
-                if problem and problem not in self.problems:
-                    self.problems.add(problem)
-                    log.warning(problem)
-                if s:
-                    if not sane(s, now_us()):
-                        raise SystemExit(f"refusing a start with a bad timestamp: {s}")
-                    if not await self.publish(s):
+        changed, stop_watch = asyncio.Event(), threading.Event()
+        watch_reader = self.open_watch()
+        watch_reader.seek_tail()
+        watch_reader.get_previous()        # the watcher only needs to see what comes next
+
+        def watch():
+            while not stop_watch.is_set():
+                watch_reader.wait(LOOK_S)
+                if watch_reader.get_next():
+                    while watch_reader.get_next():
+                        pass
+                    try:
+                        loop.call_soon_threadsafe(changed.set)
+                    except RuntimeError:   # the event loop has closed: stop watching
                         return
-                if self.stopping.is_set():
-                    return
+
+        watcher = threading.Thread(target=watch, name="journal-watch", daemon=True)
+        watcher.start()
+        caught_up = False
+        try:
+            while not self.stopping.is_set():
+                changed.clear()
+                self.reader.process()
                 checked_us = now_us()
                 entry = self.reader.get_next()
-            # Every entry stamped before checked_us has been read and its start sent.
-            self.watermark_us = max(self.watermark_us, checked_us - SAFETY_US)
-            if not caught_up:
-                caught_up = True
-                log.info("caught up: sent %d game and %d project starts, %d duplicates",
-                         self.counts["game"], self.counts["project"], self.duplicates)
-            await loop.run_in_executor(None, self.reader.wait, 1.0)
+                while entry:
+                    s, problem = match(entry, self.uid)
+                    if problem and problem not in self.problems:
+                        self.problems.add(problem)
+                        log.warning(problem)
+                    if s:
+                        if not sane(s, now_us()):
+                            raise SystemExit(f"refusing a start with a bad timestamp: {s}")
+                        if not await self.publish(s):
+                            return
+                    if self.stopping.is_set():
+                        return
+                    checked_us = now_us()
+                    entry = self.reader.get_next()
+                # Every entry stamped before checked_us has been read and its start sent.
+                self.watermark_us = max(self.watermark_us, checked_us - SAFETY_US)
+                if not caught_up:
+                    caught_up = True
+                    log.info("caught up: sent %d game and %d project starts, %d duplicates",
+                             self.counts["game"], self.counts["project"], self.duplicates)
+                try:   # wake on a change, or after 1 s to move the watermark on anyway
+                    await asyncio.wait_for(changed.wait(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            stop_watch.set()
+            watcher.join(timeout=2 * LOOK_S + 1)   # ends within one look
 
     async def heartbeat(self):
         while not self.stopping.is_set():

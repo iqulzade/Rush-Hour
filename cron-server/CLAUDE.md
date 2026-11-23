@@ -28,6 +28,14 @@ has linger enabled (user units run without a login).
 
 - Follows the journal with `systemd.journal.Reader` (python3-systemd), both system
   units (the 17 project jobs, cron `CMD` lines) and `deploy`'s user units (A, B, C).
+  journald's "journal changed" signal comes up to 0.5 s after a write, on a fixed grid
+  of 4 points a second, while the entry itself is readable at once (`pickup_probe.py`,
+  23 Nov: 407 ms vs 6.8 ms median). Waiting for that signal, or for the journal's file
+  descriptor, delays every start by about 0.4 s. So a watcher thread with its own
+  reader looks every 30 ms (`LOOK_S`) and wakes the event loop only when it finds a new
+  entry; the loop drains its own reader. The reader only sees what `JOURNAL_MATCHES`
+  lets through. Measured 23 Nov: journal to NATS median 18 ms, p99 38 ms, max 70 ms;
+  CPU 1.6 %. (A 20 ms look cost 2.9 % CPU on the event loop and 8.2 % via an executor.)
 - Turns each job start into `{id, job, kind, ts_us, host}` (plus `note: "after boot"`
   for a timer run within 10 min of a boot) and publishes it to
   `jobs.start.<kind>.<job>` on NATS 10.13.2.3:4222 (`kind` is `game` or `project`).
@@ -54,6 +62,8 @@ has linger enabled (user units run without a login).
   model is logged, never sent.
 - `python3 job_agent.py --scan FROM TO [game|project]` lists the starts the journal
   holds in a window and sends nothing (for checks).
+- `python3 pickup_probe.py [SECONDS]` measures how long new starts take to reach a
+  journal reader, waiting for journald's signal vs looking every 10 ms (read-only).
 - NATS credentials come from `~/rush/state/nats.env` (mode 600, created by the user).
   Never print or commit it.
 
