@@ -48,9 +48,11 @@ chmod 600 ~/rush/state/nats.env
 
 ## 3. Prepare 10.13.2.3 (as administrator)
 
-- Windows Time from 10.13.2.4:
-  `w32tm /config /manualpeerlist:10.13.2.4,0x8 /syncfromflags:manual /update`
-  then `w32tm /resync`; check with `w32tm /stripchart /computer:10.13.2.4 /samples:5`.
+- Windows Time from 10.13.2.4 only, with Microsoft's settings for 1 ms accuracy: in a
+  PowerShell opened as administrator, from the repo root, run
+  `powershell -File deploy\time-sync.ps1`. Check with
+  `w32tm /stripchart /computer:10.13.2.4 /samples:10 /dataonly` (no admin needed):
+  once it settles, every offset is within ±1 ms.
 - Firewall: allow inbound TCP 4222 from 10.13.2.4 only.
 - Service account `svc-rushhour` for the app (not your own account).
 - Install Python 3.12, Git, nats-server and cloudflared; Claude will write the service
