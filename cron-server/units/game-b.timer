@@ -1,0 +1,9 @@
+[Unit]
+Description=Rush Hour game job B
+
+[Timer]
+OnCalendar=*:*:00/6
+AccuracySec=1us
+
+[Install]
+WantedBy=timers.target

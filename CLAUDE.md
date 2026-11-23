@@ -1,0 +1,91 @@
+# Rush Hour on the Server — live game and graphs
+
+MATH 301 Team 5. A live classroom game plus live graphs that show how scheduled
+jobs start and collide. The math (congruences, gcd rule, CRT) is the point of the
+project: the server must prove the model right, to the exact count.
+
+Full design: `docs/architecture.md` (read it before any structural change).
+
+## Machines
+
+| Host | OS | Role | How Claude reaches it |
+|---|---|---|---|
+| 10.13.2.3 | Windows Server | Web server: FastAPI app, NATS JetStream, SQLite, cloudflared. This repo lives here. | Local. Claude Code runs here. |
+| 10.13.2.4 | Ubuntu Server | Cron server: the 17 project jobs, game timers A/B/C, job-agent, chrony (clock source) | `ssh cron` as user `deploy` (no sudo) |
+
+## Hard rules (never break these)
+
+1. **Event time, not arrival time.** Every count uses the timestamp the journal on
+   10.13.2.4 recorded. Never use the time an event reached the web server.
+2. **One-way data flow.** 10.13.2.4 only publishes to NATS on 10.13.2.3:4222. Nothing
+   on 10.13.2.3 calls or commands 10.13.2.4 at runtime. SSH is for deploys only.
+3. **The game is a time window, not a job switch.** A, B, C run all the time. Start and
+   Stop are timestamps stored by the web app. Never add code that starts or stops
+   timers from the web app.
+4. **A, B, C are secret during a game.** In states Running, Guessing and Locked, no
+   public endpoint or SSE stream may send their events, counts or predictions.
+5. **The server is the only authority.** Clock, state, deadline and score live on the
+   server. Phones send only: join (nickname + PIN) and two integer answers.
+6. **Never touch the 17 project jobs** or anything root-owned on 10.13.2.4. `deploy`
+   has no sudo by design; do not ask for it and do not work around it.
+7. **Never read or print secrets.** `.env` files and `secrets/` stay out of context.
+
+## Repo map
+
+```
+CLAUDE.md                 this file
+docs/architecture.md      the design: patterns, servers, states, rules, build plan
+web-server/               runs on 10.13.2.3 (Windows)      -> see web-server/CLAUDE.md
+cron-server/              runs on 10.13.2.4 (Linux)         -> see cron-server/CLAUDE.md
+  units/                  systemd user units (game timers, job-agent)
+  install.sh              runs on 10.13.2.4 as deploy, installs and restarts units
+  setup-root.sh           one-time setup, run BY A HUMAN as root, never by Claude
+  rush-status             read-only status script, installed root-owned by setup
+deploy/cron.ps1           copies cron-server/ to 10.13.2.4 and runs install.sh
+shared/                   team5_model.py (the model), used by the web app
+```
+
+## Game jobs (all systemd user units under `deploy`, `AccuracySec=1us`)
+
+| Job | Schedule | Timer |
+|---|---|---|
+| A | every 4 s from second 2 | `OnCalendar=*:*:02/4` |
+| B | every 6 s from second 0 | `OnCalendar=*:*:00/6` |
+| C | every 10 s + random 0–10 s | `OnCalendar=*:*:00/10`, `RandomizedDelaySec=10s` |
+
+Periods must divide 60 and the start second must be below the period, or the rhythm
+breaks at the minute boundary. A and B meet at seconds ≡ 6 (mod 12): 5 per minute.
+A and B together cover 20 of 60 seconds, so each C run hits one with probability 1/3.
+
+## Counting rule (model and log must use the same one)
+
+Count whole seconds from the first full second after Start up to, but not including,
+the second in which Stop was pressed. Lock counts only after the job-agent heartbeat
+(watermark) passes Stop + 1 s. If that takes over 5 s, show a warning, not a result.
+
+## How to work
+
+- Start non-trivial work in plan mode and get the plan approved.
+- Work through the build plan in `docs/architecture.md` one step at a time. Each step
+  ends with a test that visibly passes. Commit after each step.
+- Change only what the task needs. Keep it simple: no new services, frameworks or
+  dependencies without asking.
+- Every file under `cron-server/` must keep LF line endings (`.gitattributes` enforces
+  this). Never save them with CRLF.
+
+## SSH to 10.13.2.4
+
+- The key has a passphrase and is loaded into the Windows `ssh-agent`. If `ssh cron`
+  asks for a passphrase or hangs, **stop and ask the user to run `ssh-add`**. Never
+  try to supply, store or remove the passphrase.
+- Read-only check (pre-approved): `ssh cron rush-status`
+- Deploy (asks every time): `powershell -File deploy/cron.ps1`
+- Never pass a compound or quoted command to `ssh cron`. Anything beyond a deploy or
+  `rush-status` goes into a script in `cron-server/`, gets reviewed, then deployed.
+
+## Verify before calling anything done
+
+- Tests pass: `python -m pytest` in `web-server/`.
+- After a cron deploy: `ssh cron rush-status` shows A, B, C timers active and
+  job-agent running, and new `jobs.start.game.*` events reach NATS on 10.13.2.3.
+- For game logic: model count == log count for question 1 in every test game.

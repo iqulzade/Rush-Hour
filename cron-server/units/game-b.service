@@ -1,0 +1,6 @@
+[Unit]
+Description=Rush Hour game job B (the start itself is the event)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/true

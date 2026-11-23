@@ -1,0 +1,197 @@
+# Rush Hour on the Server: Game and Graphs Architecture
+
+The cron server stamps every job start and streams it to the web server, which alone
+runs the game rules and serves both tabs through Cloudflare Tunnel.
+
+Version of 2026-11-23. The web server (10.13.2.3) is Windows Server; the cron server
+(10.13.2.4) is Ubuntu.
+
+## At a glance
+
+```
+ 10.13.2.4  Ubuntu (cron server, clock source)
+ ┌──────────────────────────────────────────────────────────────────┐
+ │ timers A,B,C (user units) ─┐                                     │
+ │ 17 project jobs (root) ────┴─> systemd journal ─> job-agent ──┐  │
+ └───────────────────────────────────────────────────────────────┼──┘
+                                       NATS over the LAN, :4222   │ (one way)
+ 10.13.2.3  Windows Server (web server)                           v
+ ┌──────────────────────────────────────────────────────────────────┐
+ │ cloudflared <──SSE── FastAPI app (only authority) <── NATS JetStream │
+ │      │                    │                                       │
+ │      │                 SQLite (WAL)                               │
+ └──────┼───────────────────────────────────────────────────────────┘
+        │ HTTPS
+   Cloudflare (Access on admin, 1 rate-limit rule)
+     ├── student phones: Live tab, Game tab (QR + PIN)
+     └── team admin page: Start, Stop, Reveal
+```
+
+Job events move one way, from 10.13.2.4 to 10.13.2.3. SSH from 10.13.2.3 to
+10.13.2.4 exists only for deploys, as a no-sudo user, with a passphrase-protected key.
+
+## Enterprise patterns we borrow
+
+| Pattern | Source | How we use it |
+|---|---|---|
+| Event time, not arrival time | Apache Flink | Counts use the journal timestamp from 10.13.2.4 |
+| Watermarks | Apache Flink | Counts lock once the agent has read past Stop |
+| Durable, replayable event log | NATS JetStream | One stream; dedup by `Nats-Msg-Id`; replay after restart |
+| Authoritative server | Gambetta, client-server games | Phones send inputs; server owns clock, state, score |
+| Zero-trust edge | Cloudflare Tunnel + Access | No inbound ports; admin behind Access (free to 50 users) |
+| Limits on business flows | OWASP API Top 10 2023 (API4, API6) | One answer, hard deadline, rate limits |
+| Session join codes | Kahoot PIN | Fresh 6-digit PIN per game in the QR; joining closes at Stop |
+
+## Cron server (10.13.2.4)
+
+Only runs jobs and reports them; never takes runtime commands from the web server.
+
+| Unit | Schedule | Settings |
+|---|---|---|
+| game-a.timer | every 4 s from second 2 | `OnCalendar=*:*:02/4`, `AccuracySec=1us` |
+| game-b.timer | every 6 s from second 0 | `OnCalendar=*:*:00/6`, `AccuracySec=1us` |
+| game-c.timer | every 10 s + random 0–10 s | `OnCalendar=*:*:00/10`, `RandomizedDelaySec=10s`, `AccuracySec=1us` |
+
+- The timers are systemd **user** units of `deploy` (no sudo, linger on), so deploys
+  need no root. systemd's default `AccuracySec` is 1 min, so 1us is required. C draws a
+  new random delay every run unless `FixedRandomDelay` is set; it stays off.
+- **job-agent** (Python, python3-systemd) follows the journal (`deploy` is in
+  `systemd-journal`) and publishes each start as `{id, job, kind, ts_us, host}` on
+  `jobs.start.<kind>.<job>`. The journal cursor is the event id and the
+  `Nats-Msg-Id`. It resumes from its saved cursor after any restart and publishes a
+  heartbeat (watermark) every second.
+- Kept lean: only job-agent and chrony are added. Everything else is on 10.13.2.3.
+
+## Between the servers
+
+Path of one start: journal entry → job-agent → NATS on 10.13.2.3:4222 → JetStream
+on disk → app consumer → SQLite and live views → SSE through cloudflared.
+Budget for the first four steps: 50 ms; the admin page shows each event's age.
+
+| Option | Fit |
+|---|---|
+| NATS JetStream (pick) | Small binary, Windows service, storage, replay from a time, dedup |
+| Direct HTTP POST | Loses events while the app restarts; no replay |
+| Kafka | Far too heavy for ~30 starts a minute |
+| Redis Streams | A second datastore next to SQLite |
+
+**Clock.** chrony on 10.13.2.4 syncs to the internet pool and serves 10.13.2.3.
+Windows Time on 10.13.2.3 syncs only from 10.13.2.4
+(`w32tm /config /manualpeerlist:10.13.2.4,0x8 /syncfromflags:manual /update`).
+Windows Time is looser than chrony, so measure the offset
+(`w32tm /stripchart /computer:10.13.2.4`); target under 1 ms, shown on the admin page.
+
+**Stop cut-off.** Count whole seconds from the first full second after Start up to,
+but not including, the second in which Stop was pressed (start inclusive, end
+exclusive). Model and log use the same window. After Stop, counts lock once the
+watermark passes Stop + 1 s; over 5 s shows a warning instead of a result.
+
+## Web server (10.13.2.3, Windows Server)
+
+| Component | Runs as | Listens on | Reachable from |
+|---|---|---|---|
+| cloudflared | Windows service | outbound only | Cloudflare |
+| FastAPI app (uvicorn, 1 worker) | Windows service (WinSW), account `svc-rushhour` | 127.0.0.1:8000 | cloudflared |
+| nats-server + JetStream | Windows service | 10.13.2.3:4222 | 10.13.2.4 and localhost |
+| SQLite (WAL) | file | – | the app |
+| NATS monitoring | – | 127.0.0.1:8222 | localhost |
+
+- One worker: a single authority for game state. SQLite suits low-to-medium traffic.
+- App modules: ingest (durable consumer, replays after restart), engine (states,
+  deadline, scoring), model (imports `team5_model.py`), streams (SSE), static web.
+- SSE, not WebSockets. Cloudflare cuts a response silent for 125 s; FastAPI's SSE
+  pings after 15 s of silence. Messages carry `id` (for `Last-Event-ID`) and server
+  time. No compression on stream routes.
+
+## Live tab
+
+Each job has its own lane over time (the Grafana state-timeline idea), drawn with
+Apache ECharts.
+
+| View | Shows | Updates |
+|---|---|---|
+| Today, all 17 jobs | 24 h lanes: scheduled ticks, real starts as dots, shared minutes shaded | live |
+| Next meetings | next five minutes where 2+ jobs start together, with countdowns | every second |
+| One job, explained | cron line, congruence t ≡ a (mod p), which jobs it meets by the gcd rule | on click |
+| Game jobs A, B, C | one-minute wheel | only before Start and after Reveal |
+
+During a game the A, B, C lanes read "hidden during the game"; the server sends none
+of their events. Charts: title states the point, no gridlines, values on bars, gray
+for shared minutes, red only when a heavy job is involved.
+
+## Game tab
+
+| State | Ends by | Students can | A, B, C in Live tab |
+|---|---|---|---|
+| Lobby | admin Start | join with the PIN | visible |
+| Running | admin Stop, without warning | join, watch Live tab | hidden |
+| Guessing | 60 s deadline | answer both questions once | hidden |
+| Locked | admin Reveal, once counts are final | wait | hidden |
+| Revealed | admin New game | see results, charts, leaderboard | visible, window marked |
+
+Questions: (1) how many times A and B started in the same second; (2) how many times
+C started in the same second as A or B.
+
+Rules the server enforces:
+- **Time:** only the admin moves states (logged with server time); answers count only
+  in Guessing and only if they reach the server before the deadline.
+- **Score:** after counts are final; Q1 max 1000, Q2 max 2000; minus 10% of the max per
+  unit off; ties go to the earliest answer received.
+- **Misuse:** PIN to join (closes at Stop); signed HttpOnly session cookie per phone;
+  unique nicknames; one answer per question (DB unique constraint), immutable;
+  integers 0–9999; rate limits per player (slowapi) plus one Cloudflare rule per IP
+  over 10 s, set high because a class may share one IP; nothing about A, B, C leaves
+  the server before Revealed.
+
+At the end: A, B, C on one timeline with every A–B meeting and C hit marked; model
+answers next to real counts; a chart of the guesses with the answer highlighted; top 10.
+
+## Security
+
+- No inbound ports from the internet on either server; cloudflared connects outward.
+- Runtime data flows one way: only job-agent connects, to NATS on 10.13.2.3:4222.
+- Deploy SSH: from 10.13.2.3 to `deploy@10.13.2.4`, no sudo, passphrase-protected key
+  held in the Windows ssh-agent of the developer's own account, never the app's.
+- Firewalls: 10.13.2.3 allows 4222 inbound only from 10.13.2.4. 10.13.2.4 allows SSH
+  and NTP only from 10.13.2.3 (plus your own admin access).
+- NATS users: the agent may only publish to `jobs.>`; the app may only read.
+- Admin page: own hostname behind Cloudflare Access (team emails) plus an app token.
+- Players: only nicknames and answers stored; deleted after the presentation.
+- Secrets: service environment variables and `~/rush/state/nats.env` (mode 600),
+  never in the repo.
+
+## Build plan
+
+1. **Network and time:** ping between servers; Windows Time follows 10.13.2.4; offset
+   measured and acceptable.
+2. **Event stream:** nats-server with JetStream on 10.13.2.3, stream `JOBS`, port 4222
+   open to 10.13.2.4 only.
+3. **Cron server:** timers A, B, C and job-agent deployed; every start reaches the
+   stream exactly once; stopping the agent for a minute loses nothing.
+4. **Web app:** FastAPI with the consumer, SQLite, both SSE streams, admin behind Access.
+5. **Tabs:** Live tab first, then Game tab (states, rules, scoring, end charts).
+6. **Tests:** 10 full games with model == log for Q1 every time and C hitting about a
+   third of its runs; 60 simulated players; restart app and stop agent mid-game; drop
+   Wi-Fi on a phone; one classroom rehearsal with real phones.
+
+## Sources
+
+- Cloudflare Tunnel FAQ: https://developers.cloudflare.com/cloudflare-one/faq/tunnel/
+- Cloudflare connection limits: https://developers.cloudflare.com/fundamentals/reference/connection-limits/
+- Cloudflare rate limiting rules: https://developers.cloudflare.com/waf/rate-limiting-rules/
+- Cloudflare Access: https://www.cloudflare.com/en-gb/products/zero-trust/access
+- NATS JetStream: https://docs.nats.io/nats-concepts/jetstream
+- JetStream headers: https://docs.nats.io/reference/jetstream/api/headers
+- JetStream consumers: https://docs.nats.io/nats-concepts/jetstream/consumers
+- Flink time: https://ci.apache.org/projects/flink/flink-docs-master/docs/concepts/time/
+- Flink streaming analytics: https://ci.apache.org/projects/flink/flink-docs-master/docs/learn-flink/streaming_analytics/
+- Gambetta: https://gabrielgambetta.com/client-server-game-architecture.html
+- OWASP API Security Top 10: https://owasp.org/projects/api-security-project
+- Kahoot PIN: https://support.kahoot.com/hc/en-us/articles/360000109048
+- systemd.timer: https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html
+- chrony examples: https://chrony-project.org/examples.html
+- FastAPI SSE: https://fastapi.tiangolo.com/tutorial/server-sent-events/
+- SQLite uses: https://www.sqlite.org/whentouse.html
+- slowapi: https://slowapi.readthedocs.io/
+- Grafana state timeline: https://grafana.com/docs/grafana/latest/panels-visualizations/visualizations/state-timeline/
+- ECharts dynamic data: https://echarts.apache.org/handbook/en/how-to/data/dynamic-data

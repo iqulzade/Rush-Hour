@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": [
+      "Bash(ssh cron rush-status)",
+      "PowerShell(ssh cron rush-status)",
+      "Bash(python -m pytest *)",
+      "PowerShell(python -m pytest *)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./**/.env)",
+      "Read(./secrets/**)",
+      "Read(./cron-server/state/**)",
+      "Bash(ssh-add *)",
+      "PowerShell(ssh-add *)"
+    ]
+  }
+}

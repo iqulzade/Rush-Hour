@@ -1,0 +1,18 @@
+#!/bin/sh
+# Read-only status for the Rush Hour jobs. Installed root-owned at
+# /usr/local/bin/rush-status by setup-root.sh, so the deploy user cannot change it.
+echo "== game timers =="
+systemctl --user --no-pager list-timers 'game-*'
+echo
+echo "== job-agent =="
+systemctl --user --no-pager --lines=0 status job-agent.service || true
+echo
+echo "== job-agent log (last 15) =="
+journalctl --user -u job-agent.service -n 15 --no-pager || true
+echo
+echo "== game starts, last 70 s =="
+journalctl --user -u game-a.service -u game-b.service -u game-c.service \
+  --since=-70s --no-pager -o short-precise | grep 'Starting' || true
+echo
+echo "== clock =="
+chronyc tracking 2>/dev/null | sed -n '1,6p' || echo "chronyc not available"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Rush Hour job-agent: journal -> NATS JetStream
+
+[Service]
+EnvironmentFile=%h/rush/state/nats.env
+ExecStart=%h/rush/venv/bin/python %h/rush/job_agent.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
