@@ -19,6 +19,8 @@ Full design: `docs/architecture.md` (read it before any structural change).
    10.13.2.4 recorded. Never use the time an event reached the web server.
 2. **One-way data flow.** 10.13.2.4 only publishes to NATS on 10.13.2.3:4222. Nothing
    on 10.13.2.3 calls or commands 10.13.2.4 at runtime. SSH is for deploys only.
+   (NTP only: Windows Time and the app's offset check every 64 s query chrony on
+   10.13.2.4.)
 3. **The game is a time window, not a job switch.** A, B, C run all the time. Start and
    Stop are timestamps stored by the web app. Never add code that starts or stops
    timers from the web app.

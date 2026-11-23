@@ -1,0 +1,273 @@
+"""engine.py: the counted window, real counts against the model, late stamps, scores and
+every state move, with a fake clock and a real (temporary) database."""
+
+import random
+
+import pytest
+from conftest import NOW, US, FakeClock
+from game_model import q1 as model_q1, q2_expected as model_q2
+
+from app.db import DB
+from app.engine import Game, GameError, late_stamps, leaderboard, real_counts, score, window
+from app.streams import Hub
+
+
+def schedule(lo, hi, rnd):
+    """(job, ts_us) for every start of A, B and C in [lo, hi) seconds, stamped like the
+    real journal: about 9 ms after the timer fires, B 11 ms after A when they share a
+    second, C at a random moment of each 10-second slot (so it can cross into the next)."""
+    out = []
+    for s in range(lo, hi):
+        if s % 4 == 2:
+            out.append(("a", s * US + 9_000 + rnd.randrange(2_000)))
+        if s % 6 == 0:
+            out.append(("b", s * US + (20_000 if s % 4 == 2 else 9_000) + rnd.randrange(2_000)))
+    for slot in range(lo // 10, hi // 10 + 1):
+        out.append(("c", slot * 10 * US + rnd.randrange(10 * US) + 9_000))
+    return sorted(out, key=lambda x: x[1])
+
+
+# ---- the counted window -------------------------------------------------------------
+
+@pytest.mark.parametrize("start, stop, want", [
+    (100 * US, 160 * US, (101, 160)),                  # Start on a whole second: S is the next
+    (100 * US + 999_999, 160 * US, (101, 160)),
+    (100 * US + 1, 160 * US + 999_999, (101, 160)),    # Stop's own second is not counted
+    (100 * US, 100 * US + 500_000, (101, 101)),        # stopped at once: an empty window
+])
+def test_window(start, stop, want):
+    assert window(start, stop) == want
+
+
+# ---- real counts ------------------------------------------------------------------------
+
+def test_real_counts_equal_the_model_and_a_brute_force_count():
+    rnd = random.Random(23)
+    base = NOW // US
+    for _ in range(500):
+        S = base + rnd.randrange(-50_000, 50_000)
+        E = S + rnd.randrange(0, 900)
+        starts = schedule(S - 30, E + 30, rnd)
+        q1, q2 = real_counts(starts, S, E)
+        assert q1 == model_q1(S, E)
+        # Brute force: every A and B start sits in its own second here, so a C start hits
+        # exactly when its second is due for A (s = 2 mod 4) or B (s = 0 mod 6).
+        hits = sum(1 for job, ts in starts if job == "c" and S <= ts // US < E
+                   and (ts // US % 4 == 2 or ts // US % 6 == 0))
+        assert q2 == hits
+
+
+def test_q2_expected_value_is_close_over_many_windows():
+    rnd = random.Random(301)
+    total, expected = 0, 0
+    for _ in range(300):
+        S = NOW // US + rnd.randrange(100_000)
+        E = S + 600
+        total += real_counts(schedule(S - 30, E + 30, rnd), S, E)[1]
+        expected += model_q2(S, E)
+    assert abs(total / float(expected) - 1) < 0.05
+
+
+def test_a_b_start_stamped_a_second_late_lowers_q1_and_is_listed():
+    S, E = 1000, 1060
+    starts = schedule(S, E, random.Random(1))
+    late_ts = 1026 * US + 1_200_000                    # B due at 1026 (= 6 mod 12), 1.2 s late
+    starts = [(job, late_ts if job == "b" and ts // US == 1026 else ts) for job, ts in starts]
+    assert real_counts(starts, S, E)[0] == model_q1(S, E) - 1
+    late, missing = late_stamps(starts, S, E)
+    assert late == [{"job": "b", "due_s": 1026, "ts_us": late_ts, "delay_us": 1_200_000}]
+    assert missing == [{"job": "b", "due_s": 1026}]
+
+
+def test_on_time_stamps_give_no_late_stamps():
+    S, E = 2000, 2120
+    assert late_stamps(schedule(S, E, random.Random(2)), S, E) == ([], [])
+
+
+# ---- scores -------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("answer, actual, top, want", [
+    (5, 5, 1000, 1000), (4, 5, 1000, 900), (10, 5, 1000, 500), (15, 5, 1000, 0), (16, 5, 1000, 0),
+    (7, 7, 2000, 2000), (6, 7, 2000, 1800), (0, 7, 2000, 600), (None, 7, 2000, 0),
+])
+def test_score(answer, actual, top, want):
+    assert score(answer, actual, top) == want
+
+
+def test_leaderboard_ties_go_to_the_earlier_last_answer():
+    players = [("p1", "Ayla", 1), ("p2", "Kamal", 2), ("p3", "Leyla", 3), ("p4", "Nigar", 4)]
+    answers = [("p1", 1, 5, 300), ("p1", 2, 7, 500),          # perfect, finished at 500
+               ("p2", 1, 5, 100), ("p2", 2, 7, 400),          # perfect, finished at 400: first
+               ("p3", 1, 4, 200)]                             # 900 + 0
+    rows = leaderboard(players, answers, 5, 7)
+    assert [(r["nickname"], r["total"], r["rank"]) for r in rows] == [
+        ("Kamal", 3000, 1), ("Ayla", 3000, 2), ("Leyla", 900, 3), ("Nigar", 0, 4)]
+
+
+# ---- the game: state moves with a fake clock -------------------------------------------------
+
+@pytest.fixture
+def game(settings):
+    clock = FakeClock()
+    g = Game(DB(settings.db_path), Hub(), settings, clock=clock)
+    g.clock = clock
+    g.set_offset(0.0002, clock())                    # a good NTP measurement
+    return g
+
+
+def run_to(game, state):
+    """Move a new game to `state` the way the admin and the deadline would."""
+    clock = game.clock
+    if state == "lobby":
+        return
+    game.start()
+    if state == "running":
+        return
+    clock.advance(60.3)
+    game.stop()
+    if state == "guessing":
+        return
+    clock.advance(60)
+    game.lock_if_due()
+    if state == "locked":
+        return
+    game.set_watermark(game.row["stop_us"] + 2 * US)
+    game.reveal()
+
+
+def test_a_full_game_moves_through_every_state(game):
+    assert game.state == "lobby"
+    run_to(game, "revealed")
+    assert [t["state"] for t in game.db.transitions(game.game_id)] == [
+        "lobby", "running", "guessing", "locked", "revealed"]
+    game.new_game()
+    assert game.state == "lobby" and game.game_id == 2
+
+
+@pytest.mark.parametrize("state, action", [
+    ("lobby", "stop"), ("lobby", "reveal"), ("lobby", "new_game"),
+    ("running", "start"), ("running", "reveal"), ("running", "new_game"),
+    ("guessing", "start"), ("guessing", "stop"), ("guessing", "reveal"), ("guessing", "new_game"),
+    ("locked", "start"), ("locked", "stop"), ("locked", "new_game"),
+    ("revealed", "start"), ("revealed", "stop"), ("revealed", "reveal"), ("revealed", "discard"),
+])
+def test_refused_moves(game, state, action):
+    run_to(game, state)
+    with pytest.raises(GameError) as err:
+        getattr(game, action)()
+    assert err.value.status == 409
+    assert game.state == state
+
+
+@pytest.mark.parametrize("offset_s, age_s", [(None, 0), (0.0012, 0), (-0.0011, 0), (0.0002, 131)])
+def test_start_needs_a_recent_offset_under_1_ms(game, offset_s, age_s):
+    game.set_offset(offset_s, game.clock() - age_s * US)
+    with pytest.raises(GameError):
+        game.start()
+    assert game.state == "lobby"
+
+
+def test_the_deadline_is_60_s_after_stop_and_strict(game):
+    run_to(game, "guessing")
+    game.db.add_player("p", game.game_id, "Ayla", "ayla", game.clock())
+    deadline = game.row["deadline_us"]
+    assert deadline - game.row["stop_us"] == 60 * US
+    game.clock.t = deadline - 1
+    game.lock_if_due()
+    assert game.state == "guessing"
+    game.answer("p", 1, 5)                            # 1 us before the deadline: taken
+    game.clock.t = deadline
+    with pytest.raises(GameError):
+        game.answer("p", 2, 7)                        # at the deadline: refused
+    game.lock_if_due()
+    assert game.state == "locked"
+
+
+def test_reveal_waits_for_the_watermark_and_warns_after_stop_plus_6_s(game):
+    run_to(game, "guessing")
+    stop = game.row["stop_us"]
+    game.set_watermark(stop + US - 1)
+    game.clock.t = stop + 6 * US - 1
+    assert game.counts_warning() is None
+    game.clock.t = stop + 6 * US
+    assert "short of Stop + 1 s" in game.counts_warning()
+    game.clock.advance(60)
+    game.lock_if_due()
+    with pytest.raises(GameError):
+        game.reveal()
+    game.set_watermark(stop + US)
+    game.reveal()
+    assert game.state == "revealed"
+
+
+def test_a_restart_after_the_deadline_locks_the_game(settings):
+    clock = FakeClock()
+    g = Game(DB(settings.db_path), Hub(), settings, clock=clock)
+    g.set_offset(0.0001, clock())
+    g.start()
+    clock.advance(30)
+    g.stop()
+    g.db.close()
+    clock.advance(61)                                 # the app was down past the deadline
+    g2 = Game(DB(settings.db_path), Hub(), settings, clock=clock)
+    assert g2.state == "guessing"
+    g2.startup()
+    assert g2.state == "locked"
+    assert g2.db.transitions(g2.game_id)[-1]["by"] == "restart"
+
+
+def test_results_use_plain_stamps_and_show_the_model_only_beside_them(game):
+    start = game.clock()
+    game.start()
+    S, E = window(start, start + int(60.4 * US))
+    rows = [(f"id{i}", "game", job, ts, "h", "", i, ts) for i, (job, ts)
+            in enumerate(schedule(S - 20, E + 20, random.Random(5)))]
+    game.db.add_events(rows)
+    run_to_stop = start + int(60.4 * US)
+    game.clock.t = run_to_stop
+    game.stop()
+    game.db.add_player("p", game.game_id, "Ayla", "ayla", game.clock())
+    game.answer("p", 1, model_q1(S, E))
+    game.clock.advance(60)
+    game.lock_if_due()
+    game.set_watermark(run_to_stop + 2 * US)
+    game.reveal()
+    r = game.results()
+    assert (r["window"]["S"], r["window"]["E"]) == (S, E)
+    assert r["q1"] == {"model": model_q1(S, E), "log": model_q1(S, E), "differs": False}
+    assert r["q2"]["log"] == real_counts([(j, t) for _, _, j, t, *_ in rows], S, E)[1]
+    assert len(r["meetings"]) == r["q1"]["log"] and len(r["c_hits"]) == r["q2"]["log"]
+    assert r["leaderboard"][0] == {"rank": 1, "nickname": "Ayla", "answer1": model_q1(S, E),
+                                   "answer2": None, "score1": 1000, "score2": 0, "total": 1000}
+    assert "player_id" not in str(r)                  # ids stay on the server
+
+
+@pytest.mark.parametrize("state", ["lobby", "running", "guessing", "locked"])
+def test_discard_ends_any_unfinished_game_without_results(game, state):
+    run_to(game, state)
+    game.db.add_player("p", game.game_id, "Ayla", "ayla", game.clock())
+    game.discard()
+    assert game.state == "discarded" and game._deadline is None
+    assert game.db.transitions(game.game_id)[-1] == {"state": "discarded", "at_us": game.clock(), "by": "admin"}
+    with pytest.raises(GameError) as err:
+        game.results()
+    assert (err.value.status, err.value.reason) == (404, "no results: the game was discarded")
+    with pytest.raises(GameError):
+        game.answer("p", 1, 5)
+    with pytest.raises(GameError):
+        game.join(game.row["pin"], "Kamal")
+    with pytest.raises(GameError):
+        game.discard()                               # once is enough
+    old = game.game_id
+    game.new_game()
+    assert game.state == "lobby" and game.game_id == old + 1
+
+
+def test_a_player_of_an_old_game_cannot_answer_in_the_new_one(game):
+    game.db.add_player("old", game.game_id, "Ayla", "ayla", game.clock())
+    game.discard()
+    game.new_game()
+    run_to(game, "guessing")
+    with pytest.raises(GameError) as err:
+        game.answer("old", 1, 5)
+    assert err.value.status == 401

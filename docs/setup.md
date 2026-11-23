@@ -70,6 +70,11 @@ ls -l ~/rush/state/nats.env   # must show -rw-------
   admin passwords). Then run
   `web-server\.venv\Scripts\python web-server\nats\setup_stream.py`: it creates the
   `JOBS` stream and checks each user's rights; every check must pass.
+- Secrets for local runs of the app (build step 4a), once:
+  `web-server\.venv\Scripts\python web-server\tools\make_dev_secrets.py`. It asks for the
+  `app` password, checks it by logging in to NATS, and writes
+  `web-server\secrets\dev.env` with a new admin token and cookie key. Git ignores the
+  file, and Claude never opens it.
 
 ## 4. Start Claude Code
 

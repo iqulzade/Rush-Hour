@@ -121,17 +121,18 @@ def load_scan(path):
     return starts
 
 
-async def read_stream(js, since):
-    """Every message stored in JOBS since `since` (Unix seconds), up to the last one now."""
+async def read_stream(js, since, durable=DURABLE):
+    """Every message stored in JOBS since `since` (Unix seconds), up to the last one now.
+    Each tool passes its own durable name, so two tools never share a consumer."""
     last = (await js.stream_info("JOBS")).state.last_seq
     try:
-        await js.delete_consumer("JOBS", DURABLE)   # left over from an interrupted run
+        await js.delete_consumer("JOBS", durable)   # left over from an interrupted run
     except NotFoundError:
         pass
     start = datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    config = ConsumerConfig(durable_name=DURABLE, ack_policy=AckPolicy.EXPLICIT,
+    config = ConsumerConfig(durable_name=durable, ack_policy=AckPolicy.EXPLICIT,
                             deliver_policy=DeliverPolicy.BY_START_TIME, opt_start_time=start)
-    sub = await js.pull_subscribe("jobs.>", durable=DURABLE, stream="JOBS", config=config,
+    sub = await js.pull_subscribe("jobs.>", durable=durable, stream="JOBS", config=config,
                                   inbox_prefix=b"_INBOX_app.")
     out, done = [], False
     try:
@@ -146,7 +147,7 @@ async def read_stream(js, since):
                 done = done or m.metadata.sequence.stream >= last
     finally:
         await sub.unsubscribe()
-        await js.delete_consumer("JOBS", DURABLE)
+        await js.delete_consumer("JOBS", durable)
     return out
 
 

@@ -1,0 +1,314 @@
+"""Play full test games against the running app and check the rules (PASS/FAIL lines).
+
+    web-server\\.venv\\Scripts\\python web-server\\tools\\test_game.py [--games 1] [--players 30]
+                                                                        [--seconds 60] [--url URL]
+
+Needs the app running (tools/run_app.py) and web-server/secrets/dev.env: the admin token,
+and the app password for the recount from the stream. It prints no secret. Each game:
+  1. a new game; the players join; both public streams are recorded;
+  2. Start as soon as the clock gate allows, play --seconds, Stop;
+  3. the players answer near the model while a few try what the rules refuse;
+  4. the 60 s deadline locks the game; Reveal once the counts are final.
+Checks: Q1 log == model; the app's Q1 and Q2 equal a recount straight from the JOBS
+stream (written here, not taken from the app); nothing about A, B, C reached a public
+stream or endpoint between Start and Reveal; every refused action was refused; every
+score follows the formula. Exit code 0 means every check of every game passed.
+"""
+
+import argparse
+import asyncio
+import json
+import os
+import random
+import sys
+from pathlib import Path
+
+import httpx
+import nats
+
+WEB = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(WEB / "tools"), str(WEB / "nats"), str(WEB.parent / "shared")]
+from check_starts import read_stream                               # noqa: E402
+from game_model import q1 as model_q1, q2_expected as model_q2     # noqa: E402
+from run_app import load_secrets                                   # noqa: E402
+
+US = 1_000_000
+NATS_URL = "nats://10.13.2.3:4222"
+SECRET_KEYS = {"q1", "q2", "timeline", "meetings", "c_hits", "late_stamps", "missing",
+               "leaderboard", "guesses", "score"}
+
+
+class Report:
+    def __init__(self):
+        self.failures = 0
+
+    def check(self, ok, text):
+        print(("PASS  " if ok else "FAIL  ") + text)
+        if not ok:
+            self.failures += 1
+
+    @staticmethod
+    def info(text):
+        print("      " + text)
+
+
+def leaks(obj):
+    """What in a public JSON payload would tell about A, B, C: a game event or a count."""
+    if isinstance(obj, dict):
+        if obj.get("type") == "event" and obj.get("kind") == "game":
+            return f"an event of job {obj.get('job')}"
+        if obj.get("type") in ("results", "counts", "model"):
+            return f"a {obj['type']} message"
+        for key, value in obj.items():
+            if key in SECRET_KEYS:
+                return f"the field {key!r}"
+            found = leaks(value)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for value in obj:
+            found = leaks(value)
+            if found:
+                return found
+    return None
+
+
+async def record(client, path, out):
+    """Append (event, data) for every SSE message of `path` to `out`, until cancelled."""
+    async with client.stream("GET", path, timeout=httpx.Timeout(10, read=None)) as response:
+        event, data = "message", []
+        async for line in response.aiter_lines():
+            if line == "":
+                if data:
+                    out.append((event, json.loads("\n".join(data))))
+                event, data = "message", []
+            elif not line.startswith(":"):              # ":" lines are keep-alive pings
+                name, _, value = line.partition(":")
+                value = value[1:] if value.startswith(" ") else value
+                if name == "event":
+                    event = value
+                elif name == "data":
+                    data.append(value)
+
+
+class Player:
+    def __init__(self, url, nickname):
+        self.nickname = nickname
+        self.http = httpx.AsyncClient(base_url=url, timeout=10)     # its own cookie
+        self.sent = {}                                               # answers the server took
+
+    async def post(self, path, body):
+        return await self.http.post(path, json=body)
+
+    async def join(self, pin):
+        return await self.post("/api/join", {"pin": pin, "nickname": self.nickname})
+
+    async def answer(self, question, value):
+        response = await self.post("/api/answer", {"question": question, "value": value})
+        if response.status_code == 200:
+            self.sent[question] = value
+        return response
+
+
+async def quiet(_err):
+    pass
+
+
+async def recount(S, E):
+    """(Q1, Q2) of [S, E) counted straight from the JOBS stream, by the plain stamps."""
+    nc = await nats.connect(NATS_URL, user="app", password=os.environ["NATS_APP_PASSWORD"],
+                            inbox_prefix="_INBOX_app", allow_reconnect=False, connect_timeout=5,
+                            error_cb=quiet)
+    try:
+        msgs = await read_stream(nc.jetstream(), S - 10, durable="testgame")
+    finally:
+        await nc.close()
+    starts = {p["id"]: p for subject, p, _ in msgs if subject.startswith("jobs.start.game.")}
+    second = {"a": set(), "b": set()}
+    c_seconds = []
+    for p in starts.values():
+        if S * US <= p["ts_us"] < E * US:
+            if p["job"] == "c":
+                c_seconds.append(p["ts_us"] // US)
+            else:
+                second[p["job"]].add(p["ts_us"] // US)
+    a_or_b = second["a"] | second["b"]
+    return len(second["a"] & second["b"]), sum(s in a_or_b for s in c_seconds)
+
+
+async def wait_for(admin, test, what, timeout):
+    """Poll the admin status until test(status) holds."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while True:
+        status = (await admin.get("/api/admin/status")).json()
+        if test(status):
+            return status
+        if loop.time() > end:
+            raise SystemExit(f"gave up waiting for {what} after {timeout} s (state {status['state']})")
+        await asyncio.sleep(0.5)
+
+
+async def probe(public, player, label, seen):
+    """GET every public endpoint while A, B, C are secret; note anything that leaks."""
+    for path, client in (("/api/state", public), ("/api/health", public),
+                         ("/api/results", public), ("/api/me", player.http)):
+        found = leaks((await client.get(path)).json())
+        if found:
+            seen.append(f"{label} {path}: {found}")
+
+
+def score(answer, actual, top):
+    return 0 if answer is None else max(0, top - top // 10 * abs(answer - actual))
+
+
+async def play(args, token, number, rep):
+    rnd = random.Random()
+    auth = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(base_url=args.url, headers=auth, timeout=10) as admin, \
+               httpx.AsyncClient(base_url=args.url, timeout=10) as public:
+        status = (await admin.get("/api/admin/status")).json()
+        if status["state"] in ("revealed", "discarded"):
+            status = (await admin.post("/api/admin/new-game")).json()
+        if status["state"] != "lobby":
+            raise SystemExit(f"game {status['game_id']} is {status['state']}: finish it, or end it "
+                             f"with POST /api/admin/discard, then run this again")
+        gid, pin = status["game_id"], status["pin"]
+        print(f"\n=== test game {number}: game {gid}, {args.players} players, {args.seconds} s ===")
+        streams = {"live": [], "game": []}
+        recorders = [asyncio.create_task(record(public, f"/stream/{ch}", streams[ch])) for ch in streams]
+        players = [Player(args.url, f"g{gid}p{i:02d}") for i in range(args.players)]
+        refused, seen = [], []            # (action, expected status, got); public leaks
+        try:
+            await asyncio.sleep(0.5)      # both recorders connected
+            joined = await asyncio.gather(*(p.join(pin) for p in players))
+            rep.check(all(r.status_code == 200 for r in joined), f"{len(players)} players joined with the PIN")
+            wrong = f"{(int(pin) + 1) % 10**6:06d}"
+            r = await public.post("/api/join", json={"pin": wrong, "nickname": f"g{gid}wrong"})
+            refused.append(("join with a wrong PIN", 403, r.status_code))
+            refused.append(("answer in Lobby", 409, (await players[0].answer(1, 5)).status_code))
+
+            status = await wait_for(admin, lambda s: s["can"]["start"], "the clock gate", 140)
+            rep.info(f"clock offset {status['clock']['offset_ms']:+.3f} ms "
+                     f"(limit {status['clock']['limit_ms']} ms)")
+            start = (await admin.post("/api/admin/start")).json()
+            await asyncio.sleep(1)
+            late = Player(args.url, f"g{gid}late")
+            r = await late.join(pin)
+            rep.check(r.status_code == 200, "a player can still join while Running")
+            players.append(late)
+            refused.append(("answer while Running", 409, (await players[1].answer(1, 5)).status_code))
+            await probe(public, players[0], "Running", seen)
+            await asyncio.sleep(max(0, args.seconds - 1))
+
+            stop = (await admin.post("/api/admin/stop")).json()
+            S, E = stop["window"]
+            r = await public.post("/api/join", json={"pin": pin, "nickname": f"g{gid}after"})
+            refused.append(("join after Stop", 409, r.status_code))
+            rep.check(S == start["start_us"] // US + 1 and E == stop["stop_us"] // US,
+                      f"window [S, E) = {E - S} s: from the second after Start to the second of Stop")
+            m1, m2 = model_q1(S, E), round(model_q2(S, E))
+
+            async def guess(i, p):
+                if i == 0:
+                    return                                   # one player never answers
+                await p.answer(1, max(0, m1 + rnd.choice((-2, -1, 0, 0, 0, 1, 2))))
+                if i % 7 != 1:                               # some answer only question 1
+                    await p.answer(2, max(0, m2 + rnd.randint(-3, 3)))
+
+            await asyncio.gather(*(guess(i, p) for i, p in enumerate(players)))
+            meant = [set() if i == 0 else ({1} if i % 7 == 1 else {1, 2}) for i in range(len(players))]
+            rep.check(all(set(p.sent) == m for p, m in zip(players, meant)),
+                      f"every answer was taken ({sum(len(m) for m in meant)} answers)")
+            r = await players[2].answer(1, 0)
+            refused.append(("a second answer to the same question", 409, r.status_code))
+            for bad in (-1, 10000, 5.5, "7", True):
+                r = await players[1].post("/api/answer", {"question": 2, "value": bad})
+                refused.append((f"the answer {bad!r}", 422, r.status_code))
+            await probe(public, players[0], "Guessing", seen)
+
+            status = await wait_for(admin, lambda s: s["state"] == "locked", "Locked", args.guess + 15)
+            rep.check(status["deadline_us"] - status["stop_us"] == args.guess * US,
+                      f"the deadline came {args.guess} s after Stop")
+            refused.append(("an answer after the deadline", 409, (await players[1].answer(2, m2)).status_code))
+            await probe(public, players[0], "Locked", seen)
+            status = await wait_for(admin, lambda s: s["can"]["reveal"], "final counts", 30)
+            rep.info(f"counts final: job-agent's watermark {status['watermark_lag_s']} s behind")
+
+            await admin.post("/api/admin/reveal")
+            results = (await public.get("/api/results")).json()
+            mine = [(await p.http.get("/api/me")).json() for p in players]
+            status = (await admin.get("/api/admin/status")).json()
+            await asyncio.sleep(1)                          # the Revealed message reaches the recorders
+        finally:
+            for task in recorders:
+                task.cancel()
+            await asyncio.gather(*recorders, return_exceptions=True)
+            for p in players:
+                await p.http.aclose()
+
+    q1, q2 = results["q1"], results["q2"]
+    rep.check(q1["log"] == q1["model"] == m1 and not q1["differs"],
+              f"Q1: log {q1['log']} == model {q1['model']}")
+    again = await recount(S, E)
+    rep.check((q1["log"], q2["log"]) == again,
+              f"the app's Q1 {q1['log']} and Q2 {q2['log']} equal a recount from the JOBS stream {again}")
+    rep.info(f"Q2: log {q2['log']}, model expects {q2['expected']:.2f}")
+    if results["late_stamps"] or results["missing"]:
+        rep.info(f"late stamps {results['late_stamps']}, scheduled seconds with no start {results['missing']}")
+
+    for channel, msgs in streams.items():
+        states = [(i, d.get("state")) for i, (event, d) in enumerate(msgs)
+                  if event == "state" and d.get("game_id") == gid]
+        i_run = next((i for i, s in states if s == "running"), None)
+        i_rev = next((i for i, s in states if s == "revealed"), None)
+        if i_run is None or i_rev is None:
+            rep.check(False, f"/stream/{channel} carried the Start and Reveal messages")
+            continue
+        during = msgs[i_run + 1:i_rev]
+        found = [leaks(d) for _, d in during if leaks(d)]
+        before = sum(d.get("kind") == "game" for _, d in msgs[:i_run])
+        rep.check(not found, f"/stream/{channel}: {len(during)} messages between Start and Reveal, "
+                             f"none about A, B, C" + (f" ({before} A/B/C events before Start)"
+                                                     if channel == "live" else "")
+                  + (f": {found[:3]}" if found else ""))
+    rep.check(not seen, "public endpoints in Running, Guessing and Locked showed nothing about A, B, C"
+              + (f": {seen[:3]}" if seen else ""))
+
+    wrong = [(what, want, got) for what, want, got in refused if want != got]
+    rep.check(not wrong, f"all {len(refused)} refused actions were refused" + (f": {wrong}" if wrong else ""))
+
+    bad = []
+    for p, me in zip(players, mine):
+        s1, s2 = score(p.sent.get(1), q1["log"], 1000), score(p.sent.get(2), q2["log"], 2000)
+        got = me.get("score", {})
+        if (got.get("score1"), got.get("score2"), got.get("total")) != (s1, s2, s1 + s2):
+            bad.append(p.nickname)
+    totals = [row["total"] for row in results["leaderboard"]]
+    rep.check(not bad and totals == sorted(totals, reverse=True),
+              f"all {len(players)} scores follow the formula; the top {len(totals)} are in order"
+              + (f": wrong for {bad}" if bad else ""))
+    ages = status["ingest"].get("event_age_ms")
+    if ages:
+        rep.info(f"event age (journal stamp to the app), last {ages['of_last']} starts: median "
+                 f"{ages['median']:.1f} ms, p99 {ages['p99']:.1f} ms, max {ages['max']:.1f} ms")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--games", type=int, default=1)
+    parser.add_argument("--players", type=int, default=30)
+    parser.add_argument("--seconds", type=int, default=60, help="how long each game runs")
+    parser.add_argument("--guess", type=int, default=60, help="the app's guessing time")
+    parser.add_argument("--url", default="http://127.0.0.1:8000")
+    args = parser.parse_args()
+    load_secrets()
+    rep = Report()
+    for number in range(1, args.games + 1):
+        asyncio.run(play(args, os.environ["RUSH_ADMIN_TOKEN"], number, rep))
+    print("\nAll checks passed." if rep.failures == 0 else f"\n{rep.failures} check(s) FAILED.")
+    return 1 if rep.failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

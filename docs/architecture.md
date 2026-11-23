@@ -80,6 +80,7 @@ Windows Time on 10.13.2.3 syncs only from 10.13.2.4
 (`w32tm /config /manualpeerlist:10.13.2.4,0x8 /syncfromflags:manual /update`).
 Windows Time is looser than chrony, so measure the offset
 (`w32tm /stripchart /computer:10.13.2.4`); target under 1 ms, shown on the admin page.
+The app takes one such NTP sample every 64 s and allows Start only under 1 ms.
 
 **Stop cut-off.** Count whole seconds from the first full second after Start up to,
 but not including, the second in which Stop was pressed (start inclusive, end
@@ -129,6 +130,10 @@ for shared minutes, red only when a heavy job is involved.
 | Guessing | 60 s deadline | answer both questions once | hidden |
 | Locked | admin Reveal, once counts are final | wait | hidden |
 | Revealed | admin New game | see results, charts, leaderboard | visible, window marked |
+| Discarded | admin New game | see that the game ended without results | visible |
+
+Any game before Revealed can be discarded by the admin, for example when job-agent is
+down after Stop and the counts can never become final.
 
 Questions: (1) how many times A and B started in the same second; (2) how many times
 C started in the same second as A or B.
@@ -175,7 +180,11 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
    open to 10.13.2.4 only.
 3. **Cron server:** timers A, B, C and job-agent deployed; every start reaches the
    stream exactly once; stopping the agent for a minute loses nothing.
-4. **Web app:** FastAPI with the consumer, SQLite, both SSE streams, admin behind Access.
+4. **Web app:** in two parts.
+   - **4a, local:** FastAPI with the consumer, SQLite, the game engine, both SSE streams
+     and the admin API on 127.0.0.1; three full test games with model == log for Q1.
+   - **4b, online:** the app as a Windows service, Cloudflare Tunnel, admin behind Access.
+
    If Q1's model and log counts ever differ at Reveal, the page shows both and lists the
    late stamp (each A or B start stamped outside its scheduled second: the second, the
    stamp, the delay) and any scheduled second with no start. Never hide the difference.

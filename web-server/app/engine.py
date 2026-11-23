@@ -1,0 +1,401 @@
+"""Game rules: states, the counted window, real counts, late stamps and scores.
+
+The pure functions at the top are the rules. `Game` applies them to the database with
+server time; it is the only place where the game's state changes. Real counts use the
+plain journal stamps: a start counts in the second its stamp falls in and is never moved
+(root CLAUDE.md, counting rule). Only web-server/nats/check_starts.py treats a late C
+stamp differently, and only to check the timers.
+"""
+
+import asyncio
+import hmac
+import json
+import logging
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+from . import security
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
+from game_model import q1 as model_q1, q2_expected as model_q2  # noqa: E402
+
+US = 1_000_000
+GUESS_US = 60 * US                           # Guessing lasts 60 s after Stop
+WARN_US = 6 * US                             # no final counts by Stop + 1 s + 5 s: warn
+CLOCK_MAX_AGE_S = 130                        # Start needs an offset measured this recently
+SCHEDULES = {"a": (2, 4), "b": (0, 6)}       # (r, m): game-a.timer *:*:02/4, game-b.timer *:*:00/6
+TOPS = {1: 1000, 2: 2000}                    # the most points for question 1 and 2
+ENDED = frozenset({"revealed", "discarded"})  # New game is possible from these
+
+log = logging.getLogger("rush.engine")
+
+
+def now_us():
+    return time.time_ns() // 1000
+
+
+class GameError(Exception):
+    """A refused action, with the HTTP status and a short reason."""
+
+    def __init__(self, status, reason):
+        super().__init__(reason)
+        self.status, self.reason = status, reason
+
+
+# ---- The rules ----------------------------------------------------------------------
+
+def window(start_us, stop_us):
+    """[S, E): from the first full second after Start up to, but not including, the
+    second in which Stop was pressed."""
+    S = start_us // US + 1
+    return S, max(S, stop_us // US)
+
+
+def real_counts(starts, S, E):
+    """(Q1, Q2) from the journal stamps of the game-job starts, given as (job, ts_us).
+
+    Q1: seconds of [S, E) that hold both an A and a B start.
+    Q2: C starts stamped in a second of [S, E) that also holds an A or B start.
+    """
+    a, b, c = set(), set(), []
+    for job, ts in starts:
+        s = ts // US
+        if S <= s < E:
+            if job == "a":
+                a.add(s)
+            elif job == "b":
+                b.add(s)
+            elif job == "c":
+                c.append(s)
+    return len(a & b), sum(1 for s in c if s in a or s in b)
+
+
+def late_stamps(starts, S, E):
+    """A or B starts stamped in [S, E) but outside their scheduled second, and the
+    scheduled seconds of [S, E) with no start: what explains Q1's model and log differing."""
+    late, stamped = [], {job: set() for job in SCHEDULES}
+    for job, ts in starts:
+        s = ts // US
+        if job not in SCHEDULES or not S <= s < E:
+            continue
+        stamped[job].add(s)
+        r, m = SCHEDULES[job]
+        due = s - (s - r) % m
+        if due != s:
+            late.append({"job": job, "due_s": due, "ts_us": ts, "delay_us": ts - due * US})
+    missing = [{"job": job, "due_s": s} for s in range(S, E) for job, (r, m) in SCHEDULES.items()
+               if s % m == r and s not in stamped[job]]
+    return sorted(late, key=lambda x: x["ts_us"]), missing
+
+
+def score(answer, actual, top):
+    """The most points minus 10% of them per unit off, never below 0; no answer scores 0."""
+    if answer is None:
+        return 0
+    return max(0, top - top // 10 * abs(answer - actual))
+
+
+def leaderboard(players, answers, q1, q2):
+    """Every player's answers and scores, best first.
+
+    players: (player_id, nickname, joined_us); answers: (player_id, question, value,
+    received_us). Ties go to the player whose last answer reached the server first.
+    """
+    given = {pid: {} for pid, _, _ in players}
+    for pid, question, value, received in answers:
+        given[pid][question] = (value, received)
+    rows = []
+    for pid, nickname, joined in players:
+        mine = given[pid]
+        a1, a2 = (mine.get(q, (None, None))[0] for q in (1, 2))
+        s1, s2 = score(a1, q1, TOPS[1]), score(a2, q2, TOPS[2])
+        finished = max((t for _, t in mine.values()), default=None)
+        rows.append({"player_id": pid, "nickname": nickname, "answer1": a1, "answer2": a2,
+                     "score1": s1, "score2": s2, "total": s1 + s2, "finished_us": finished,
+                     "joined_us": joined})
+    rows.sort(key=lambda r: (-r["total"], float("inf") if r["finished_us"] is None
+                             else r["finished_us"], r["joined_us"]))
+    for rank, row in enumerate(rows, 1):
+        row["rank"] = rank
+    return rows
+
+
+# ---- The game -------------------------------------------------------------------------
+
+class Game:
+    """The current game. Only the admin moves its state, except the deadline."""
+
+    def __init__(self, db, hub, settings, clock=now_us, guess_us=GUESS_US):
+        self.db, self.hub, self.settings, self.now_us = db, hub, settings, clock
+        self.guess_us = guess_us
+        self.watermark_us = None       # job-agent's heartbeat: the journal is read up to here
+        self.offset = None             # (offset_s or None, measured_us) from clock.py
+        self._deadline = None          # asyncio TimerHandle for the 60 s deadline
+        self.row = db.current_game()
+        if self.row is None:
+            db.new_game(security.new_pin(), self.now_us(), "startup")
+            self.row = db.current_game()
+
+    @property
+    def state(self):
+        return self.row["state"]
+
+    @property
+    def game_id(self):
+        return self.row["id"]
+
+    def _move(self, state, by, now, **fields):
+        self.db.move(self.game_id, state, now, by, **fields)
+        self.row = self.db.current_game()
+        self.hub.publish(("live", "game"), self.public_state())
+        log.info("game %s: %s (%s)", self.game_id, state, by)
+
+    def _require(self, state, action):
+        if self.state != state:
+            raise GameError(409, f"{action} is possible only in {state.title()}; "
+                                 f"the game is {self.state.title()}")
+
+    # ---- inputs from job-agent and clock.py ----
+
+    def set_watermark(self, watermark_us):
+        if self.watermark_us is None or watermark_us > self.watermark_us:
+            self.watermark_us = watermark_us
+
+    def set_offset(self, offset_s, measured_us):
+        self.offset = (offset_s, measured_us)
+
+    def clock_status(self):
+        """(ok, offset_ms or None, age_s or None) of the latest NTP measurement."""
+        if self.offset is None:
+            return False, None, None
+        offset_s, measured = self.offset
+        age = (self.now_us() - measured) / US
+        if offset_s is None:
+            return False, None, age
+        offset_ms = offset_s * 1000
+        return abs(offset_ms) < self.settings.offset_limit_ms and age <= CLOCK_MAX_AGE_S, offset_ms, age
+
+    # ---- state moves ----
+
+    def startup(self):
+        """After a (re)start: a game whose deadline passed is Locked; otherwise the
+        deadline is armed again."""
+        if self.state == "guessing":
+            if self.now_us() >= self.row["deadline_us"]:
+                self._move("locked", "restart", self.now_us(), locked_us=self.now_us())
+            else:
+                self._arm_deadline()
+
+    def new_game(self):
+        if self.state not in ENDED:
+            raise GameError(409, f"New game is possible only after Reveal or Discard; "
+                                 f"the game is {self.state.title()}")
+        now = self.now_us()
+        self.db.new_game(security.new_pin(), now, "admin")
+        self.row = self.db.current_game()
+        self.hub.publish(("live", "game"), self.public_state())
+        log.info("game %s: lobby (admin)", self.game_id)
+
+    def start(self):
+        self._require("lobby", "Start")
+        ok, offset_ms, _ = self.clock_status()
+        if not ok:
+            shown = "unknown" if offset_ms is None else f"{offset_ms:+.3f} ms"
+            raise GameError(409, f"Start needs the clock offset to 10.13.2.4 measured in the "
+                                 f"last {CLOCK_MAX_AGE_S} s and under "
+                                 f"{self.settings.offset_limit_ms} ms; it is {shown}")
+        now = self.now_us()
+        self._move("running", "admin", now, start_us=now)
+
+    def stop(self):
+        self._require("running", "Stop")
+        now = self.now_us()
+        self._move("guessing", "admin", now, stop_us=now, deadline_us=now + self.guess_us)
+        self._arm_deadline()
+
+    def discard(self):
+        """End a game without results, for example when job-agent is down after Stop and
+        Reveal can never come. It is logged like every move; New game is possible next."""
+        if self.state in ENDED:
+            raise GameError(409, f"Discard is possible only before Reveal; the game is {self.state.title()}")
+        self.close()
+        self._move("discarded", "admin", self.now_us())
+
+    def close(self):
+        """Cancel the deadline timer (at shutdown, or when the game is discarded)."""
+        if self._deadline is not None:
+            self._deadline.cancel()
+            self._deadline = None
+
+    def _arm_deadline(self):
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return                      # no event loop (pure tests): lock_if_due() is called directly
+        if self._deadline is not None:
+            self._deadline.cancel()
+        delay = max(0.0, (self.row["deadline_us"] - self.now_us()) / US)
+        self._deadline = loop.call_later(delay, self.lock_if_due)
+
+    def lock_if_due(self):
+        if self.state != "guessing":
+            return
+        now = self.now_us()
+        if now < self.row["deadline_us"]:
+            self._arm_deadline()        # woken a little early: wait for the rest
+            return
+        self._move("locked", "deadline", now, locked_us=now)
+
+    def counts_final(self):
+        """True once job-agent has read the journal past Stop + 1 s."""
+        stop = self.row["stop_us"]
+        return stop is not None and self.watermark_us is not None and self.watermark_us >= stop + US
+
+    def counts_warning(self):
+        if self.state not in ("guessing", "locked") or self.counts_final():
+            return None
+        if self.now_us() < self.row["stop_us"] + WARN_US:
+            return None
+        if self.watermark_us is None:
+            return "counts not final: no heartbeat from job-agent yet"
+        short = (self.row["stop_us"] + US - self.watermark_us) / US
+        return f"counts not final: job-agent's watermark is {short:.1f} s short of Stop + 1 s"
+
+    def reveal(self):
+        self._require("locked", "Reveal")
+        if not self.counts_final():
+            raise GameError(409, self.counts_warning() or "counts are not final yet")
+        now = self.now_us()
+        results = self._results()
+        self._move("revealed", "admin", now, revealed_us=now, results=json.dumps(results))
+
+    def _results(self):
+        S, E = window(self.row["start_us"], self.row["stop_us"])
+        starts = self.db.game_starts(S * US, E * US)
+        q1_log, q2_log = real_counts(starts, S, E)
+        late, missing = late_stamps(starts, S, E)
+        q1_model, q2_exp = model_q1(S, E), model_q2(S, E)
+        a = {ts // US for job, ts in starts if job == "a"}
+        b = {ts // US for job, ts in starts if job == "b"}
+        answers = self.db.answers(self.game_id)
+        return {
+            "game_id": self.game_id,
+            "window": {"S": S, "E": E, "seconds": E - S,
+                       "start_us": self.row["start_us"], "stop_us": self.row["stop_us"]},
+            "q1": {"model": q1_model, "log": q1_log, "differs": q1_model != q1_log},
+            "q2": {"expected": float(q2_exp), "expected_fraction": [q2_exp.numerator, q2_exp.denominator],
+                   "log": q2_log},
+            "late_stamps": late,
+            "missing": missing,
+            "timeline": {job: [ts for j, ts in starts if j == job] for job in ("a", "b", "c")},
+            "meetings": sorted(a & b),
+            "c_hits": [ts for job, ts in starts if job == "c" and (ts // US in a or ts // US in b)],
+            "guesses": {str(q): sorted(v for _, qq, v, _ in answers if qq == q) for q in (1, 2)},
+            "leaderboard": leaderboard(self.db.players(self.game_id), answers, q1_log, q2_log),
+        }
+
+    # ---- players ----
+
+    def join(self, pin, nickname):
+        """(player_id, nickname) of a new player; joining is open in Lobby and Running."""
+        if self.state not in ("lobby", "running"):
+            raise GameError(409, "joining is closed: the game has stopped")
+        if not hmac.compare_digest(str(pin).encode("utf-8", "replace"), self.row["pin"].encode()):
+            raise GameError(403, "wrong PIN")
+        try:
+            nickname, key = security.clean_nickname(nickname)
+        except ValueError as err:
+            raise GameError(422, str(err)) from None
+        pid = security.new_player_id()
+        try:
+            self.db.add_player(pid, self.game_id, nickname, key, self.now_us())
+        except sqlite3.IntegrityError:
+            raise GameError(409, "that nickname is taken in this game") from None
+        self.hub.publish("game", {"type": "players", "count": self.db.player_count(self.game_id)})
+        return pid, nickname
+
+    def answer(self, player_id, question, value):
+        """Store one answer; returns the server time it was received."""
+        now = self.now_us()
+        player = self.db.player(player_id) if player_id else None
+        if player is None or player["game_id"] != self.game_id:
+            raise GameError(401, "join this game first")
+        if question not in (1, 2) or type(value) is not int or not 0 <= value <= 9999:
+            raise GameError(422, "an answer is a whole number from 0 to 9999 for question 1 or 2")
+        if self.state != "guessing" or now >= self.row["deadline_us"]:
+            raise GameError(409, "answers are taken only while guessing, before the deadline")
+        try:
+            self.db.add_answer(player_id, question, value, now)
+        except sqlite3.IntegrityError:
+            raise GameError(409, f"question {question} is already answered") from None
+        return now
+
+    # ---- views (the secrecy filter in security.py decides what leaves the server) ----
+
+    def public_state(self):
+        r = self.row
+        out = {"type": "state", "state": r["state"], "game_id": r["id"],
+               "players": self.db.player_count(r["id"]),
+               "joining": r["state"] in ("lobby", "running"),
+               "start_us": r["start_us"], "stop_us": r["stop_us"]}
+        if r["state"] == "guessing":
+            out["deadline_us"] = r["deadline_us"]
+        return out
+
+    def me(self, player_id):
+        player = self.db.player(player_id) if player_id else None
+        if player is None:
+            raise GameError(401, "join a game first")
+        answers = self.db.player_answers(player_id)
+        out = {"type": "me", "nickname": player["nickname"], "game_id": player["game_id"],
+               "current": player["game_id"] == self.game_id,
+               "answers": {str(q): v for q, (v, _) in sorted(answers.items())}}
+        if out["current"] and self.state == "revealed":
+            board = json.loads(self.row["results"])["leaderboard"]
+            row = next((r for r in board if r["player_id"] == player_id), None)
+            if row is not None:
+                out["score"] = {k: row[k] for k in ("rank", "score1", "score2", "total")}
+        return out
+
+    def results(self):
+        """The Reveal results: counts, model, late stamps, timeline, guesses, top 10."""
+        if self.state == "discarded":
+            raise GameError(404, "no results: the game was discarded")
+        if self.state != "revealed":
+            raise GameError(404, "no results until Reveal")
+        r = json.loads(self.row["results"])
+        top = [{k: row[k] for k in ("rank", "nickname", "answer1", "answer2", "score1", "score2", "total")}
+               for row in r.pop("leaderboard")[:10]]
+        return {"type": "results", **r, "leaderboard": top}
+
+    def admin_status(self):
+        """For the admin page. No counts before Reveal: the admin screen may be projected.
+        While A, B, C are secret the watermark shows only as a lag rounded to 0.1 s, since
+        its exact value moves when job-agent reads new journal entries."""
+        r = self.row
+        now = self.now_us()
+        ok, offset_ms, age = self.clock_status()
+        answers = self.db.answers(self.game_id)
+        lag = None if self.watermark_us is None else (now - self.watermark_us) / US
+        hidden = r["state"] in security.HIDDEN
+        status = {
+            "type": "admin", "game_id": r["id"], "state": r["state"], "pin": r["pin"],
+            "players": self.db.player_count(r["id"]),
+            "answers": {str(q): sum(1 for a in answers if a[1] == q) for q in (1, 2)},
+            "start_us": r["start_us"], "stop_us": r["stop_us"], "deadline_us": r["deadline_us"],
+            "window": list(window(r["start_us"], r["stop_us"])) if r["stop_us"] else None,
+            "clock": {"ok": ok, "offset_ms": offset_ms, "age_s": age,
+                      "limit_ms": self.settings.offset_limit_ms},
+            "watermark_us": None if hidden else self.watermark_us,
+            "watermark_lag_s": None if lag is None else (round(lag, 1) if hidden else lag),
+            "counts_final": self.counts_final(),
+            "warning": self.counts_warning(),
+            "can": {"new_game": r["state"] in ENDED, "start": r["state"] == "lobby" and ok,
+                    "stop": r["state"] == "running",
+                    "reveal": r["state"] == "locked" and self.counts_final(),
+                    "discard": r["state"] not in ENDED},
+            "server_time_us": now,
+        }
+        return status
