@@ -6,11 +6,8 @@
 # with this folder's nats.conf. Asks for the three NATS passwords and never prints them.
 # Safe to re-run: it refreshes the config and passwords and restarts the service.
 $ErrorActionPreference = 'Stop'
-
-$me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
-if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw "Run this from a PowerShell opened as administrator."
-}
+. (Join-Path $PSScriptRoot '..\..\deploy\service-lock.ps1')
+Assert-Administrator
 
 $name = 'nats-server'
 $dir  = 'C:\nats'
@@ -20,17 +17,6 @@ if (-not (Test-Path $exe)) { throw "Put nats-server.exe in $dir first." }
 
 New-Item -ItemType Directory -Force (Join-Path $dir 'data'), (Join-Path $dir 'logs') | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'nats.conf') $conf -Force
-
-# Lock down C:\nats. Folders under C:\ otherwise let any signed-in user change them,
-# which would let them swap the program the service runs. Afterwards only
-# Administrators and SYSTEM can change it; LocalService can read it and write only
-# data\ and logs\.  SIDs: S-1-5-32-544 Administrators, S-1-5-18 SYSTEM, S-1-5-19 LocalService.
-icacls $dir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-19:(OI)(CI)RX' | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "icacls failed on $dir" }
-foreach ($sub in 'data', 'logs') {
-    icacls (Join-Path $dir $sub) /grant:r '*S-1-5-19:(OI)(CI)M' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "icacls failed on $dir\$sub" }
-}
 
 # Passwords: 20 or more letters and digits, starting with a letter. NATS reads them as
 # config values, so other characters (# quotes spaces) or all digits could change their
@@ -58,6 +44,15 @@ if (-not (Get-Service $name -ErrorAction SilentlyContinue)) {
     $cred = New-Object System.Management.Automation.PSCredential('NT AUTHORITY\LocalService', (New-Object System.Security.SecureString))
     New-Service -Name $name -DisplayName 'NATS Server (Rush Hour)' -BinaryPathName "`"$exe`" -c `"$conf`"" -StartupType Automatic -Credential $cred | Out-Null
 }
+
+# Lock the service down (deploy\service-lock.ps1): its own ID and one right; a registry key
+# that opens only for SYSTEM and Administrators (by default every signed-in account can read
+# a service's key, and the passwords are in it); and C:\nats, which any signed-in user could
+# otherwise change: only Administrators and SYSTEM can, and the service's own ID can read it
+# and write only data\ and logs\. Right before the restart, which gives it the new ID.
+Set-OwnIdentity $name
+Lock-ServiceKey $name
+Grant-ServiceFolder $dir $name @('data', 'logs')
 
 # The passwords go into the service's own environment, where nats.conf reads them.
 Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$name" -Name Environment -Type MultiString -Value @(
