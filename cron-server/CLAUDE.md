@@ -53,12 +53,13 @@ has linger enabled (user units run without a login).
   resumes from it on start; with no cursor it starts from local midnight. The journal
   is the buffer. On SIGTERM it finishes the send in progress, so a stop sends nothing twice.
 - Every second publishes `jobs.heartbeat` with the watermark and the number of duplicates
-  the stream reported since the agent started. The watermark is when journald wrote
-  (`__REALTIME_TIMESTAMP`) the newest A, B or C start sent, never the clock, so it stands
-  still when reading stops and the lock then waits. Other entries do not move it:
-  journald rotates one file at a time (v259), so cron's lines can still be read while the
-  game's file is not. A and B leave gaps of up to 4 s, so in normal running it is up to
-  about 4 s old.
+  the stream reported since the agent started. The watermark is the `ts_us` of the newest
+  A, B or C start sent, never the clock, so it stands still when reading stops and the
+  lock then waits. It must be the time the counts use: after a hang journald writes its
+  whole queue as of now, so on the written time the first start would pass Stop + 1 s
+  with the others unsent. Other entries do not move it: journald rotates one file at a
+  time (v259), so cron's lines can still be read while the game's file is not. A and B
+  leave gaps of up to 4 s, so in normal running it is up to about 4 s old.
 - Matching, checked on real entries (23 Nov; `job_agent.match()` and its tests in
   `web-server/tests/`): one event per start. systemd: the "Starting ..." message
   (MESSAGE_ID 7d4958e842da4a758f6c1cdc7b36dcc5); its "Finished ..." message also has

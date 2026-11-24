@@ -10,11 +10,10 @@ the buffer: nothing is lost while NATS or the agent is down.
   id         the journal cursor, also sent as Nats-Msg-Id, so the stream drops repeats
   cursor     saved to ~/rush/state/cursor after each acknowledged publish; with none
              saved, the agent starts from local midnight
-  heartbeat  every second on jobs.heartbeat, with the watermark: watermark_us is when
-             journald wrote (__REALTIME_TIMESTAMP) the newest A, B or C start sent, never
-             the clock. Every game start written up to it is in the stream, and it stands
-             still if reading stops. Also counts the repeats the stream reported since the
-             start
+  heartbeat  every second on jobs.heartbeat, with the watermark: watermark_us is the ts_us
+             of the newest A, B or C start sent, never the clock. Every game start up to
+             it is in the stream, and it stands still if reading stops. Also counts the
+             repeats the stream reported since the start
 The 17 project jobs are the JOBS of shared/team5_model.py (a test checks the names).
 
 Usage:
@@ -294,7 +293,11 @@ class Agent:
         The watermark moves only when an A, B or C start is sent: they lie at most 4 s
         apart, in deploy's journal file. Other entries do not count, because journald
         rotates one file at a time, and cron's lines, in the system file, could still
-        be read while the game's file is not."""
+        be read while the game's file is not. It is the start's ts_us, the time the
+        counts use: one sender sends all game starts through one socket, so they are
+        written in the order of their ts_us. The written time would not do: after a hang
+        journald writes its whole queue as of now, and the first start would already
+        pass Stop + 1 s with the others unsent."""
         loop = asyncio.get_running_loop()
         changed, stop_watch = asyncio.Event(), threading.Event()
         self.reader.fileno()               # sets up its change watch: without one, process()
@@ -333,7 +336,7 @@ class Agent:
                         if not await self.publish(s):
                             return
                         if s.kind == "game":
-                            self.watermark_us = max(self.watermark_us, s.written_us)
+                            self.watermark_us = max(self.watermark_us, s.ts_us)
                     if self.stopping.is_set():
                         return
                     entry = self.reader.get_next()

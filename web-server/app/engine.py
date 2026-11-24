@@ -169,8 +169,7 @@ class Game:
     def __init__(self, db, hub, settings, clock=now_us, guess_us=GUESS_US):
         self.db, self.hub, self.settings, self.now_us = db, hub, settings, clock
         self.guess_us = guess_us
-        self.watermark_us = None       # job-agent's heartbeat: when journald wrote the newest
-                                       # A, B or C start it sent
+        self.watermark_us = None       # job-agent's heartbeat: the newest A, B or C stamp it sent
         self.offset = None             # (offset_s or None, measured_us) from clock.py
         self._deadline = None          # asyncio TimerHandle for the 60 s deadline
         self.row = db.current_game()

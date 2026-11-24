@@ -342,7 +342,7 @@ def test_follow_keeps_reading_after_a_journal_rotation(tmp_path):
     assert [subject for subject, _ in js.sent] == ["jobs.start.game.a"] * len(game)
 
 
-# ---- the watermark: when journald wrote the newest A, B or C start sent, never the clock ---
+# ---- the watermark: the time (ts_us) of the newest A, B or C start sent, never the clock ---
 
 def game_start(job, written_us, lag_us=500):
     """A real game start, as job `job`, that journald wrote at written_us, lag_us after the
@@ -393,13 +393,48 @@ def test_the_watermark_is_the_newest_game_start_sent_not_the_clock(tmp_path):
         await asyncio.sleep(0.05)
         seen.append(agent.watermark_us)              # cron lines are in another file: they do not move it
         for job, later in (("b", 4_000_000), ("c", 5_000_000)):
-            journal.append(game_start(job, t + later, lag_us=700_000))    # the written time counts
+            journal.append(game_start(job, t + later, lag_us=700_000))    # its own time counts
             await until_sent(js, len(js.sent) + 1)
             await asyncio.sleep(0.05)
             seen.append(agent.watermark_us)
         return seen
 
-    assert follow_while(agent, script) == [0, t, t, t + 4_000_000, t + 5_000_000]
+    assert follow_while(agent, script) == [0, t - 500, t - 500, t + 3_300_000, t + 4_300_000]
+
+
+def test_a_journald_that_hangs_around_stop_never_makes_the_counts_final_too_early(tmp_path):
+    """journald hangs from 10 s before Stop to 70 s after, then writes its queue in order, all
+    with write times of then. The watermark must not pass Stop + 1 s while a start from
+    before Stop is unsent; on the written time it would pass with the first one."""
+    stop = 1795440030 * US + 400_000
+    first, last = stop // US - 10, stop // US + 70
+    due = sorted([(s * US + 8_400, "a") for s in range(first, last) if s % 4 == 2]
+                 + [(s * US + 20_000, "b") for s in range(first, last) if s % 6 == 0]
+                 + [(s * US + 400_000, "c") for s in range(first, last) if s % 10 == 7])
+    written = last * US
+    journal, seen = FakeJournal(), []
+
+    class Stream(FakeStream):
+        async def publish(self, subject, payload=b"", timeout=None, stream=None, headers=None):
+            unsent = sum(1 for ts, _ in due[len(self.sent):] if ts // US < stop // US)
+            seen.append((agent.watermark_us >= stop + US, unsent))      # as a heartbeat would see it now
+            return await super().publish(subject, payload, timeout, stream, headers)
+
+    js = Stream()
+    agent = ja.Agent(js, journal.reader(), tmp_path / "cursor", "ubuntu-server", UID,
+                     open_watch=journal.reader)
+
+    async def script():
+        await asyncio.sleep(0.1)
+        journal.append(*(game_start(job, written + i * 1000, lag_us=written + i * 1000 - ts)
+                         for i, (ts, job) in enumerate(due)))
+        await until_sent(js, len(due))
+        await asyncio.sleep(0.05)
+
+    follow_while(agent, script)
+    assert seen[0][1] >= 4 and len(due) >= 40                          # starts from before Stop were queued
+    assert not any(final and unsent for final, unsent in seen)
+    assert agent.watermark_us >= stop + US                             # and in the end the counts are final
 
 
 def test_scan_lists_the_starts_by_their_own_time(monkeypatch, capsys):
@@ -481,7 +516,7 @@ def test_a_reader_that_stalls_ends_in_a_warning_not_in_counts(tmp_path, settings
         assert [s for s, _ in js.sent] == ["jobs.start.game.a", "jobs.start.project.health-check"]
 
     follow_while(agent, script)
-    assert agent.watermark_us == stop - 10 * US
+    assert agent.watermark_us == stop - 10 * US - 500
 
     db, hub = DB(settings.db_path), Hub()
     game = Game(db, hub, settings, clock=clock)
