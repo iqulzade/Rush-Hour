@@ -200,13 +200,17 @@ def test_the_journal_filter_keeps_every_real_start_and_drops_the_rest():
 
 
 class FakeJournal:
-    """Entries shared by several readers, each with its own position, like the journal."""
+    """Journal files shared by several readers, each with its own positions. rotate()
+    starts a new file, as journald does."""
 
     def __init__(self):
-        self.entries = []
+        self.files = [[]]
 
     def append(self, *entries):
-        self.entries.extend(entries)
+        self.files[-1].extend(entries)
+
+    def rotate(self):
+        self.files.append([])
 
     def reader(self):
         return FakeReader(self)
@@ -214,27 +218,39 @@ class FakeJournal:
 
 class FakeReader:
     """A reader whose wait() only sleeps: journald's change signal never comes, so new
-    entries are found only by looking, which is the case follow() must handle."""
+    entries are found only by looking. As in systemd, process() does nothing until
+    fileno() or wait() has set up the change watch, and a file that is new since then is
+    read only after a process() that has a watch."""
 
     def __init__(self, journal):
-        self.journal, self.pos, self.processed = journal, 0, 0
+        self.journal, self.watching, self.processed = journal, False, 0
+        self.pos = [0] * len(journal.files)     # a position in each file it knows
 
     def seek_tail(self):
-        self.pos = len(self.journal.entries)
+        self.pos = [len(self.journal.files[i]) for i in range(len(self.pos))]
 
     def get_previous(self):
         return {}
 
+    def fileno(self):
+        self.watching = True
+        return -1
+
     def wait(self, timeout):
+        self.watching = True
         time.sleep(timeout)
+        self.process()
 
     def process(self):
         self.processed += 1
+        if self.watching:
+            self.pos += [0] * (len(self.journal.files) - len(self.pos))
 
     def get_next(self):
-        if self.pos < len(self.journal.entries):
-            self.pos += 1
-            return self.journal.entries[self.pos - 1]
+        for i, pos in enumerate(self.pos):
+            if pos < len(self.journal.files[i]):
+                self.pos[i] += 1
+                return self.journal.files[i][pos]
         return {}
 
 
@@ -275,3 +291,28 @@ def test_follow_reads_new_starts_within_one_look_without_journalds_signal(tmp_pa
     assert main.processed >= 1 and agent.watermark_us > 0
     assert (tmp_path / "cursor").read_text().strip() == game[-1]["__CURSOR"]
     assert not any(t.name == "journal-watch" and t.is_alive() for t in threading.enumerate())
+
+
+def test_follow_keeps_reading_after_a_journal_rotation(tmp_path):
+    game = [e for e in SAMPLES if ja.match(e, UID)[0] and ja.match(e, UID)[0].kind == "game"]
+    journal, js = FakeJournal(), FakeStream()
+    agent = ja.Agent(js, journal.reader(), tmp_path / "cursor", "ubuntu-server", UID,
+                     open_watch=journal.reader)
+
+    async def scenario():
+        task = asyncio.create_task(agent.follow())
+        await asyncio.sleep(0.1)
+        journal.rotate()                        # journald starts a new file ...
+        journal.append(*game)                   # ... and the next starts go into it
+
+        async def all_sent():
+            while len(js.sent) < len(game):
+                await asyncio.sleep(0.001)
+        try:
+            await asyncio.wait_for(all_sent(), 2)
+        finally:
+            agent.stopping.set()
+            await asyncio.wait_for(task, 3)
+
+    asyncio.run(scenario())
+    assert [subject for subject, _ in js.sent] == ["jobs.start.game.a"] * len(game)

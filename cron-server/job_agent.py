@@ -281,6 +281,8 @@ class Agent:
         flag is cleared before each pass, so a change during a send starts another."""
         loop = asyncio.get_running_loop()
         changed, stop_watch = asyncio.Event(), threading.Event()
+        self.reader.fileno()               # sets up its change watch: without one, process()
+                                           # does nothing and a rotation goes unnoticed
         watch_reader = self.open_watch()
         watch_reader.seek_tail()
         watch_reader.get_previous()        # the watcher only needs to see what comes next
