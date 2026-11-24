@@ -62,6 +62,12 @@ def heartbeat_msg(watermark_us, seq=1):
                                   "published": 0, "duplicates": 0, "agent_start_us": NOW}, seq)
 
 
+def ready(game):
+    """What Start needs: a good NTP measurement and a fresh watermark."""
+    game.set_offset(0.0002, game.now_us())
+    game.set_watermark(game.now_us())
+
+
 @pytest.fixture
 def clock():
     return FakeClock()

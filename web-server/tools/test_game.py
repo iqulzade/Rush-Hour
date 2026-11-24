@@ -6,7 +6,7 @@
 Needs the app running (tools/run_app.py) and web-server/secrets/dev.env: the admin token,
 and the app password for the recount from the stream. It prints no secret. Each game:
   1. a new game; the players join; both public streams are recorded;
-  2. Start as soon as the clock gate allows, play --seconds, Stop;
+  2. Start as soon as it is allowed (clock and watermark), play --seconds, Stop;
   3. the players answer near the model while a few try what the rules refuse;
   4. the 60 s deadline locks the game; Reveal once the counts are final.
 Checks: Q1 log == model; the app's Q1 and Q2 equal a recount straight from the JOBS
@@ -145,7 +145,8 @@ async def wait_for(admin, test, what, timeout):
         if test(status):
             return status
         if loop.time() > end:
-            raise SystemExit(f"gave up waiting for {what} after {timeout} s (state {status['state']})")
+            raise SystemExit(f"gave up waiting for {what} after {timeout} s (state {status['state']})"
+                             + (f": {status['start_refused']}" if status["start_refused"] else ""))
         await asyncio.sleep(0.5)
 
 
@@ -188,9 +189,10 @@ async def play(args, token, number, rep):
             refused.append(("join with a wrong PIN", 403, r.status_code))
             refused.append(("answer in Lobby", 409, (await players[0].answer(1, 5)).status_code))
 
-            status = await wait_for(admin, lambda s: s["can"]["start"], "the clock gate", 140)
+            status = await wait_for(admin, lambda s: s["can"]["start"], "Start to be allowed", 140)
             rep.info(f"clock offset {status['clock']['offset_ms']:+.3f} ms "
-                     f"(limit {status['clock']['limit_ms']} ms)")
+                     f"(limit {status['clock']['limit_ms']} ms), watermark "
+                     f"{status['watermark_lag_s']:.1f} s old (limit 10 s)")
             start = (await admin.post("/api/admin/start")).json()
             await asyncio.sleep(1)
             late = Player(args.url, f"g{gid}late")

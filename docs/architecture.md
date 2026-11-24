@@ -83,7 +83,8 @@ Windows Time on 10.13.2.3 syncs only from 10.13.2.4
 (`w32tm /config /manualpeerlist:10.13.2.4,0x8 /syncfromflags:manual /update`).
 Windows Time is looser than chrony, so measure the offset
 (`w32tm /stripchart /computer:10.13.2.4`); target under 1 ms, shown on the admin page.
-The app takes one such NTP sample every 64 s and allows Start only under 1 ms.
+The app takes one such NTP sample every 64 s and allows Start only under 1 ms, and only
+if the watermark is at most 10 s old, so a stalled job-agent shows before the class plays.
 
 **Stop cut-off.** Count whole seconds from the first full second after Start up to,
 but not including, the second in which Stop was pressed (start inclusive, end
@@ -194,8 +195,9 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
    late stamp (each A or B start stamped outside its scheduled second: the second, the
    stamp, the delay) and any scheduled second with no start. Never hide the difference.
 5. **Tabs:** Live tab first, then Game tab (states, rules, scoring, end charts). The admin
-   page shows the status's `warning` (counts not final) and `late_warning` (an A or B
-   start more than 900 ms late in this game's window).
+   page shows the status's `warning` (counts not final), `late_warning` (an A or B start
+   more than 900 ms late in this game's window), `start_refused` (why Start is refused)
+   and `watermark_lag_s` (the watermark's age).
 6. **Tests:** 10 full games with model == log for Q1 every time and C hitting about a
    third of its runs; 60 simulated players; restart app and stop agent mid-game; drop
    Wi-Fi on a phone; one classroom rehearsal with real phones.

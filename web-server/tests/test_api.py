@@ -2,7 +2,7 @@
 (FastAPI's TestClient, a fake clock, a temporary database, no NATS)."""
 
 import pytest
-from conftest import AUTH, TOKEN, US, heartbeat_msg, start_msg
+from conftest import AUTH, TOKEN, US, heartbeat_msg, ready, start_msg
 from fastapi.testclient import TestClient
 
 from app import security
@@ -11,7 +11,7 @@ from app import security
 @pytest.fixture
 def app(make_app):
     app = make_app()
-    app.state.game.set_offset(0.0002, app.state.game.now_us())
+    ready(app.state.game)
     return app
 
 
@@ -207,6 +207,21 @@ def test_start_is_refused_without_a_good_clock(app, client):
     assert r.status_code == 409 and "+1.500 ms" in r.json()["error"]
 
 
+def test_the_admin_page_says_why_start_is_refused(app, client):
+    status = client.get("/api/admin/status", headers=AUTH).json()
+    assert status["start_refused"] is None and status["can"]["start"] and status["watermark_lag_s"] == 0
+    app.state.game.now_us.advance(14.2)                # job-agent's reader has stalled
+    reason = "Start needs job-agent's watermark at most 10 s old; it is 14.2 s old"
+    status = client.get("/api/admin/status", headers=AUTH).json()
+    assert status["start_refused"] == reason and not status["can"]["start"]
+    assert status["watermark_lag_s"] == 14.2
+    r = admin(client, "start")
+    assert (r.status_code, r.json()["error"]) == (409, reason)
+    assert client.get("/api/state").json()["state"] == "lobby"
+    app.state.ingest.handle([heartbeat_msg(app.state.game.now_us())])      # it reads again
+    assert admin(client, "start").json()["start_refused"] is None
+
+
 # ---- hardening from the security review ----------------------------------------------------
 
 def test_bodies_over_4_kb_are_refused_before_they_are_read(client):
@@ -288,7 +303,7 @@ def test_join_is_limited_to_120_a_minute_per_client(client):
 
 def test_a_restart_keeps_the_game(make_app, clock):
     first = make_app()
-    first.state.game.set_offset(0.0002, clock())
+    ready(first.state.game)
     with TestClient(first) as c:
         assert join(c, "Ayla").status_code == 200
         to_guessing(first, c)

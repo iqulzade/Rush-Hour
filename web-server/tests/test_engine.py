@@ -4,7 +4,7 @@ every state move, with a fake clock and a real (temporary) database."""
 import random
 
 import pytest
-from conftest import NOW, US, FakeClock
+from conftest import NOW, US, FakeClock, ready
 from game_model import q1 as model_q1, q2_expected as model_q2
 
 from app.db import DB
@@ -156,7 +156,7 @@ def game(settings):
     clock = FakeClock()
     g = Game(DB(settings.db_path), Hub(), settings, clock=clock)
     g.clock = clock
-    g.set_offset(0.0002, clock())                    # a good NTP measurement
+    ready(g)
     return g
 
 
@@ -212,6 +212,48 @@ def test_start_needs_a_recent_offset_under_1_ms(game, offset_s, age_s):
     assert game.state == "lobby"
 
 
+@pytest.mark.parametrize("age_us, allowed", [(0, True), (5 * US, True), (10 * US, True),
+                                             (10 * US + 1, False), (3600 * US, False)])
+def test_start_needs_a_watermark_at_most_10_s_old(game, age_us, allowed):
+    game.clock.t += age_us                           # the watermark stays where it was
+    game.set_offset(0.0002, game.clock())
+    if allowed:
+        game.start()
+        assert game.state == "running"
+        return
+    with pytest.raises(GameError) as err:
+        game.start()
+    assert err.value.status == 409 and game.state == "lobby"
+    assert err.value.reason == ("Start needs job-agent's watermark at most 10 s old; "
+                                f"it is {age_us / US:.1f} s old")
+    game.set_watermark(game.clock())                 # job-agent reads again
+    game.start()
+    assert game.state == "running"
+
+
+def test_start_is_refused_without_any_heartbeat_and_every_reason_is_given(settings):
+    g = Game(DB(settings.db_path), Hub(), settings, clock=FakeClock())
+    with pytest.raises(GameError) as err:
+        g.start()
+    assert err.value.reason == (
+        "Start needs the clock offset to 10.13.2.4 measured in the last 130 s and under 1.0 ms; it is unknown. "
+        "Start needs job-agent's watermark at most 10 s old; there is no heartbeat from job-agent yet")
+    assert g.admin_status()["start_refused"] == err.value.reason
+    g.set_offset(0.0002, g.now_us() - 140 * US)
+    assert "it is +0.200 ms, measured 140 s ago. Start needs" in g.admin_status()["start_refused"]
+
+
+@pytest.mark.parametrize("state", ["running", "guessing", "locked", "revealed", "discarded"])
+def test_start_refused_is_shown_in_lobby_only(game, state):
+    if state == "discarded":
+        game.discard()
+    else:
+        run_to(game, state)
+    game.clock.advance(60)                           # the watermark is old by now
+    status = game.admin_status()
+    assert status["state"] == state and status["start_refused"] is None and not status["can"]["start"]
+
+
 def test_the_deadline_is_60_s_after_stop_and_strict(game):
     run_to(game, "guessing")
     game.db.add_player("p", game.game_id, "Ayla", "ayla", game.clock())
@@ -249,7 +291,7 @@ def test_reveal_waits_for_the_watermark_and_warns_after_stop_plus_6_s(game):
 def test_a_restart_after_the_deadline_locks_the_game(settings):
     clock = FakeClock()
     g = Game(DB(settings.db_path), Hub(), settings, clock=clock)
-    g.set_offset(0.0001, clock())
+    ready(g)
     g.start()
     clock.advance(30)
     g.stop()

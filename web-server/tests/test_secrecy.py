@@ -7,7 +7,7 @@ starts arrive."""
 import asyncio
 
 import pytest
-from conftest import US, start_msg
+from conftest import US, ready, start_msg
 from fastapi.testclient import TestClient
 
 from app import streams
@@ -81,7 +81,7 @@ def test_the_public_routes_are_exactly_the_ones_checked_here(make_app):
 def test_rest_routes_in_every_state(make_app, clock, state):
     app = make_app()
     game, ingest = app.state.game, app.state.ingest
-    game.set_offset(0.0002, clock())
+    ready(game)
     with TestClient(app) as client:
         pin = game.row["pin"]
         assert client.post("/api/join", json={"pin": pin, "nickname": "Ayla"}).status_code == 200
@@ -111,7 +111,7 @@ def test_rest_routes_in_every_state(make_app, clock, state):
 def test_streams_in_every_state(make_app, clock, state, channel):
     app = make_app()
     game, hub, ingest = app.state.game, app.state.hub, app.state.ingest
-    game.set_offset(0.0002, clock())
+    ready(game)
     ingest.handle(abc(clock, 1))                          # in Lobby, A, B, C may be shown
     drive(game, clock, state)
 
@@ -141,7 +141,7 @@ def test_streams_in_every_state(make_app, clock, state, channel):
 def test_an_event_queued_before_start_is_dropped_if_handed_on_after(make_app, clock):
     app = make_app()
     game, hub, ingest = app.state.game, app.state.hub, app.state.ingest
-    game.set_offset(0.0002, clock())
+    ready(game)
 
     async def run():
         gen = streams.messages(hub, game, "live")

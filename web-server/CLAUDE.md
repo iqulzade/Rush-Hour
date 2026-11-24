@@ -139,7 +139,9 @@ would show when they start).
   the same check with one sample every 64 s (the only runtime request to 10.13.2.4
   besides Windows Time's own, approved on 23 Nov). The admin page shows this offset; a
   game may start only if it is under 1 ms and at most 130 s old (relax only if the
-  user agrees).
+  user agrees). Start also needs job-agent's watermark at most 10 s old (normally under
+  6 s). In Lobby the admin status says why Start is refused (`start_refused`) and how old
+  the watermark is (`watermark_lag_s`, hidden during a game).
 - Firewall: inbound 4222 allowed from 10.13.2.4 only; 8000 and 8222 bound to
   127.0.0.1, so no inbound rule.
 - Paths in code: use `pathlib`, never hard-coded backslashes.

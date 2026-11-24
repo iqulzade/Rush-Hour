@@ -27,6 +27,7 @@ WARN_US = 6 * US                             # no final counts by Stop + 1 s + 5
                                              # leave gaps of up to 4 s; the heartbeat adds up to 1 s)
 LATE_US = 900_000                            # the admin page warns about a start later than this
 CLOCK_MAX_AGE_S = 130                        # Start needs an offset measured this recently
+WATERMARK_MAX_AGE_S = 10                     # ... and a watermark at most this old (normally under 6 s)
 SCHEDULES = {"a": (2, 4), "b": (0, 6)}       # (r, m): game-a.timer *:*:02/4, game-b.timer *:*:00/6
 TOPS = {1: 1000, 2: 2000}                    # the most points for question 1 and 2
 ENDED = frozenset({"revealed", "discarded"})  # New game is possible from these
@@ -215,6 +216,25 @@ class Game:
         offset_ms = offset_s * 1000
         return abs(offset_ms) < self.settings.offset_limit_ms and age <= CLOCK_MAX_AGE_S, offset_ms, age
 
+    def start_refused(self):
+        """Why Start would be refused in Lobby now, or None: the clock, or a watermark over
+        10 s old. A job-agent that stalled would otherwise show only after the class has
+        played."""
+        reasons = []
+        ok, offset_ms, age_s = self.clock_status()
+        if not ok:
+            shown = "unknown" if offset_ms is None else f"{offset_ms:+.3f} ms, measured {age_s:.0f} s ago"
+            reasons.append(f"Start needs the clock offset to 10.13.2.4 measured in the last {CLOCK_MAX_AGE_S} s "
+                           f"and under {self.settings.offset_limit_ms} ms; it is {shown}")
+        if self.watermark_us is None:
+            shown = "there is no heartbeat from job-agent yet"
+        else:
+            age_us = self.now_us() - self.watermark_us
+            shown = f"it is {age_us / US:.1f} s old" if age_us > WATERMARK_MAX_AGE_S * US else None
+        if shown:
+            reasons.append(f"Start needs job-agent's watermark at most {WATERMARK_MAX_AGE_S} s old; {shown}")
+        return ". ".join(reasons) or None
+
     # ---- state moves ----
 
     def startup(self):
@@ -238,12 +258,9 @@ class Game:
 
     def start(self):
         self._require("lobby", "Start")
-        ok, offset_ms, _ = self.clock_status()
-        if not ok:
-            shown = "unknown" if offset_ms is None else f"{offset_ms:+.3f} ms"
-            raise GameError(409, f"Start needs the clock offset to 10.13.2.4 measured in the "
-                                 f"last {CLOCK_MAX_AGE_S} s and under "
-                                 f"{self.settings.offset_limit_ms} ms; it is {shown}")
+        refused = self.start_refused()
+        if refused:
+            raise GameError(409, refused)
         now = self.now_us()
         self._move("running", "admin", now, start_us=now)
 
@@ -431,6 +448,7 @@ class Game:
         lag = None if self.watermark_us is None else (now - self.watermark_us) / US
         hidden = r["state"] in security.HIDDEN
         late = self.late_starts()
+        refused = self.start_refused() if r["state"] == "lobby" else None
         status = {
             "type": "admin", "game_id": r["id"], "state": r["state"], "pin": r["pin"],
             "players": self.db.player_count(r["id"]),
@@ -445,7 +463,8 @@ class Game:
             "warning": self.counts_warning(),
             "late_warning": late_text(late),
             "late_starts": None if hidden else late,
-            "can": {"new_game": r["state"] in ENDED, "start": r["state"] == "lobby" and ok,
+            "start_refused": refused,
+            "can": {"new_game": r["state"] in ENDED, "start": r["state"] == "lobby" and not refused,
                     "stop": r["state"] == "running",
                     "reveal": r["state"] == "locked" and self.counts_final(),
                     "discard": r["state"] not in ENDED},

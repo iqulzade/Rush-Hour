@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import US, FakeClock, heartbeat_msg
+from conftest import US, FakeClock, heartbeat_msg, ready
 
 import job_agent as ja
 import team5_model
@@ -416,7 +416,7 @@ def test_a_reader_that_stalls_ends_in_a_warning_not_in_counts(tmp_path, settings
     game = Game(db, hub, settings, clock=clock)
     ingest = Ingest(settings, db, hub, game, clock=clock)
     ingest.connected = True
-    game.set_offset(0.0002, clock())
+    ready(game)
     game.start()
     clock.t = stop
     game.stop()
