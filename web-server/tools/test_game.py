@@ -226,14 +226,16 @@ async def play(args, token, number, rep):
                 r = await players[1].post("/api/answer", {"question": 2, "value": bad})
                 refused.append((f"the answer {bad!r}", 422, r.status_code))
             await probe(public, players[0], "Guessing", seen)
+            status = await wait_for(admin, lambda s: s["counts_final"] or s["warning"], "final counts", 10)
+            rep.check(status["counts_final"], "counts final within "
+                      f"{(status['server_time_us'] - status['stop_us']) / US:.1f} s of Stop, no warning")
 
             status = await wait_for(admin, lambda s: s["state"] == "locked", "Locked", args.guess + 15)
             rep.check(status["deadline_us"] - status["stop_us"] == args.guess * US,
                       f"the deadline came {args.guess} s after Stop")
             refused.append(("an answer after the deadline", 409, (await players[1].answer(2, m2)).status_code))
             await probe(public, players[0], "Locked", seen)
-            status = await wait_for(admin, lambda s: s["can"]["reveal"], "final counts", 30)
-            rep.info(f"counts final: job-agent's watermark {status['watermark_lag_s']} s behind")
+            await wait_for(admin, lambda s: s["can"]["reveal"], "Reveal", 30)
 
             await admin.post("/api/admin/reveal")
             results = (await public.get("/api/results")).json()

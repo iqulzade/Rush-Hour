@@ -86,8 +86,9 @@ Every outgoing message passes one function (`security.public`) that drops
 `kind == "game"` events, counts and predictions unless the state is Lobby or Revealed;
 `tests/test_secrecy.py` tries every public route (from `app.routes`) and both streams in
 every state. Nothing public may change with each A, B or C start either: `/api/health`
-has no event counts, and during a game the admin status leaves out event counts and
-ages and shows the watermark only as a lag rounded to 0.1 s.
+has no event counts, and during a game the admin status leaves out event counts, event
+ages and the watermark (it is the stamp of the newest A, B or C start, so even its lag
+would show when they start).
 
 ## Hardening (from the 23 Nov security and code review)
 

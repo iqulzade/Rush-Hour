@@ -59,7 +59,8 @@ Only runs jobs and reports them; never takes runtime commands from the web serve
   `systemd-journal`) and publishes each start as `{id, job, kind, ts_us, host}` on
   `jobs.start.<kind>.<job>`. The journal cursor is the event id and the
   `Nats-Msg-Id`. It resumes from its saved cursor after any restart and publishes a
-  heartbeat (watermark) every second.
+  heartbeat every second with the watermark: the stamp of the newest A, B or C start it
+  has sent, never the clock, so it stands still if reading stops.
 - Kept lean: only job-agent and chrony are added. Everything else is on 10.13.2.3.
 
 ## Between the servers
@@ -87,7 +88,9 @@ The app takes one such NTP sample every 64 s and allows Start only under 1 ms.
 **Stop cut-off.** Count whole seconds from the first full second after Start up to,
 but not including, the second in which Stop was pressed (start inclusive, end
 exclusive). Model and log use the same window. After Stop, counts lock once the
-watermark passes Stop + 1 s; over 5 s shows a warning instead of a result.
+watermark passes Stop + 1 s; over 5 s shows a warning instead of a result. A and B
+leave gaps of 2 or 4 s, so with the once-a-second heartbeat this takes 3.0 s after Stop
+at the median and 6.0 s at most; the warning shows from Stop + 6 s (Stop + 1 s + 5 s).
 
 ## Web server (10.13.2.3, Windows Server)
 

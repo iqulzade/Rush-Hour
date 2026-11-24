@@ -2,7 +2,7 @@
 (FastAPI's TestClient, a fake clock, a temporary database, no NATS)."""
 
 import pytest
-from conftest import AUTH, TOKEN, US
+from conftest import AUTH, TOKEN, US, heartbeat_msg, start_msg
 from fastapi.testclient import TestClient
 
 from app import security
@@ -174,7 +174,26 @@ def test_admin_status_shows_no_counts_before_reveal(app, client):
     to_guessing(app, client)
     status = client.get("/api/admin/status", headers=AUTH).json()
     assert not {"q1", "q2", "results", "events_stored", "event_age_ms"} & (status.keys() | status["ingest"].keys())
-    assert status["watermark_us"] is None
+    assert status["watermark_us"] is None and status["watermark_lag_s"] is None
+
+
+@pytest.mark.parametrize("state", ["running", "guessing", "locked"])
+def test_admin_status_does_not_move_with_a_b_c_starts_during_a_game(app, client, state):
+    game, ingest = app.state.game, app.state.ingest
+    assert admin(client, "start").status_code == 200
+    game.now_us.advance(30)
+    if state != "running":
+        assert admin(client, "stop").status_code == 200
+    if state == "locked":
+        game.now_us.advance(60)
+        game.lock_if_due()
+    assert game.state == state
+    stamp = (game.row["stop_us"] or game.now_us()) - 5 * US
+    ingest.handle([heartbeat_msg(stamp)])
+    before = client.get("/api/admin/status", headers=AUTH).json()
+    for job, later in (("a", 1 * US), ("c", 2 * US), ("b", 3 * US)):   # each with its own heartbeat
+        ingest.handle([start_msg(job, stamp + later), heartbeat_msg(stamp + later)])
+        assert client.get("/api/admin/status", headers=AUTH).json() == before
 
 
 def test_start_is_refused_without_a_good_clock(app, client):

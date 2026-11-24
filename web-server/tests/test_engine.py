@@ -190,7 +190,8 @@ def test_reveal_waits_for_the_watermark_and_warns_after_stop_plus_6_s(game):
     game.clock.t = stop + 6 * US - 1
     assert game.counts_warning() is None
     game.clock.t = stop + 6 * US
-    assert "short of Stop + 1 s" in game.counts_warning()
+    assert game.counts_warning() == ("counts not final: job-agent has sent no game start stamped "
+                                     "Stop + 1 s or later")
     game.clock.advance(60)
     game.lock_if_due()
     with pytest.raises(GameError):

@@ -8,8 +8,10 @@ the buffer: nothing is lost while NATS or the agent is down.
   id         the journal cursor, also sent as Nats-Msg-Id, so the stream drops repeats
   cursor     saved to ~/rush/state/cursor after each acknowledged publish; with none
              saved, the agent starts from local midnight
-  heartbeat  every second on jobs.heartbeat: every start before watermark_us is in the
-             stream; it also counts the repeats the stream reported since the start
+  heartbeat  every second on jobs.heartbeat, with the watermark: watermark_us is the stamp
+             of the newest A, B or C start sent, never the clock. Every game start up to
+             it is in the stream, and it stands still if reading stops. Also counts the
+             repeats the stream reported since the start
 The 17 project jobs are the JOBS of shared/team5_model.py (a test checks the names).
 
 Usage:
@@ -79,7 +81,6 @@ CMD_RE = re.compile(r"^\((?P<user>[^)]*)\) CMD \((?P<cmd>.*)\)\s*$")   # as in t
 TEAM_JOB_RE = re.compile(r"team5-job\s+(\S+)")                         # as in team5-collect
 
 AFTER_BOOT_US = 10 * 60 * 1_000_000   # timer runs this soon after a boot: note "after boot"
-SAFETY_US = 500_000                   # journald stamps an entry a moment before it is readable
 LOOK_S = 0.03                         # the watcher thread looks at the journal this often
 EARLIEST_US = 1_600_000_000 * 1_000_000   # 2020: anything older is a units mistake
 
@@ -278,7 +279,12 @@ class Agent:
         reader (process() first, so a new journal file after a rotation is noticed;
         then get_next() until empty) and awaits each start's ack. The two readers are
         never shared between threads, and no journal call on the event loop waits. The
-        flag is cleared before each pass, so a change during a send starts another."""
+        flag is cleared before each pass, so a change during a send starts another.
+
+        The watermark moves only when an A, B or C start is sent: they lie at most 4 s
+        apart, in deploy's journal file. Other entries do not count, because journald
+        rotates one file at a time, and cron's lines, in the system file, could still
+        be read while the game's file is not."""
         loop = asyncio.get_running_loop()
         changed, stop_watch = asyncio.Event(), threading.Event()
         self.reader.fileno()               # sets up its change watch: without one, process()
@@ -305,7 +311,6 @@ class Agent:
             while not self.stopping.is_set():
                 changed.clear()
                 self.reader.process()
-                checked_us = now_us()
                 entry = self.reader.get_next()
                 while entry:
                     s, problem = match(entry, self.uid)
@@ -317,17 +322,16 @@ class Agent:
                             raise SystemExit(f"refusing a start with a bad timestamp: {s}")
                         if not await self.publish(s):
                             return
+                        if s.kind == "game":
+                            self.watermark_us = max(self.watermark_us, s.ts_us)
                     if self.stopping.is_set():
                         return
-                    checked_us = now_us()
                     entry = self.reader.get_next()
-                # Every entry stamped before checked_us has been read and its start sent.
-                self.watermark_us = max(self.watermark_us, checked_us - SAFETY_US)
                 if not caught_up:
                     caught_up = True
                     log.info("caught up: sent %d game and %d project starts, %d duplicates",
                              self.counts["game"], self.counts["project"], self.duplicates)
-                try:   # wake on a change, or after 1 s to move the watermark on anyway
+                try:   # wake on a change, or after 1 s in case the watcher missed one
                     await asyncio.wait_for(changed.wait(), timeout=1.0)
                 except asyncio.TimeoutError:
                     pass

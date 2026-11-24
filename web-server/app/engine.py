@@ -23,7 +23,8 @@ from game_model import q1 as model_q1, q2_expected as model_q2  # noqa: E402
 
 US = 1_000_000
 GUESS_US = 60 * US                           # Guessing lasts 60 s after Stop
-WARN_US = 6 * US                             # no final counts by Stop + 1 s + 5 s: warn
+WARN_US = 6 * US                             # no final counts by Stop + 1 s + 5 s: warn (A and B
+                                             # leave gaps of up to 4 s; the heartbeat adds up to 1 s)
 CLOCK_MAX_AGE_S = 130                        # Start needs an offset measured this recently
 SCHEDULES = {"a": (2, 4), "b": (0, 6)}       # (r, m): game-a.timer *:*:02/4, game-b.timer *:*:00/6
 TOPS = {1: 1000, 2: 2000}                    # the most points for question 1 and 2
@@ -130,7 +131,7 @@ class Game:
     def __init__(self, db, hub, settings, clock=now_us, guess_us=GUESS_US):
         self.db, self.hub, self.settings, self.now_us = db, hub, settings, clock
         self.guess_us = guess_us
-        self.watermark_us = None       # job-agent's heartbeat: the journal is read up to here
+        self.watermark_us = None       # job-agent's heartbeat: the newest A, B or C stamp it sent
         self.offset = None             # (offset_s or None, measured_us) from clock.py
         self._deadline = None          # asyncio TimerHandle for the 60 s deadline
         self.row = db.current_game()
@@ -249,7 +250,8 @@ class Game:
         self._move("locked", "deadline", now, locked_us=now)
 
     def counts_final(self):
-        """True once job-agent has read the journal past Stop + 1 s."""
+        """True once job-agent has sent a game start stamped at Stop + 1 s or later: every
+        start before it is then stored. A reader that stalls never gets there."""
         stop = self.row["stop_us"]
         return stop is not None and self.watermark_us is not None and self.watermark_us >= stop + US
 
@@ -260,8 +262,8 @@ class Game:
             return None
         if self.watermark_us is None:
             return "counts not final: no heartbeat from job-agent yet"
-        short = (self.row["stop_us"] + US - self.watermark_us) / US
-        return f"counts not final: job-agent's watermark is {short:.1f} s short of Stop + 1 s"
+        # No number: the watermark is the stamp of an A, B or C start, still secret here.
+        return "counts not final: job-agent has sent no game start stamped Stop + 1 s or later"
 
     def reveal(self):
         self._require("locked", "Reveal")
@@ -372,8 +374,8 @@ class Game:
 
     def admin_status(self):
         """For the admin page. No counts before Reveal: the admin screen may be projected.
-        While A, B, C are secret the watermark shows only as a lag rounded to 0.1 s, since
-        its exact value moves when job-agent reads new journal entries."""
+        While A, B, C are secret the watermark and its lag are left out: the watermark is
+        the stamp of the newest of their starts, so the lag drops at each one."""
         r = self.row
         now = self.now_us()
         ok, offset_ms, age = self.clock_status()
@@ -389,7 +391,7 @@ class Game:
             "clock": {"ok": ok, "offset_ms": offset_ms, "age_s": age,
                       "limit_ms": self.settings.offset_limit_ms},
             "watermark_us": None if hidden else self.watermark_us,
-            "watermark_lag_s": None if lag is None else (round(lag, 1) if hidden else lag),
+            "watermark_lag_s": None if hidden else lag,
             "counts_final": self.counts_final(),
             "warning": self.counts_warning(),
             "can": {"new_game": r["state"] in ENDED, "start": r["state"] == "lobby" and ok,
