@@ -89,6 +89,9 @@ the second in which Stop was pressed. Lock counts only after the job-agent heart
 - Deploy (asks every time): `powershell -File deploy/cron.ps1`
 - Never pass a compound or quoted command to `ssh cron`. Anything beyond a deploy or
   `rush-status` goes into a script in `cron-server/`, gets reviewed, then deployed.
+- No SSH to 10.13.2.4 from Start to Reveal: no deploy, no `rush-status`, no login. On
+  24 Nov a deploy made an A start 0.89 s late, and `journalctl --rotate` had A and B
+  stamped 0.91 s late; at 1 s a start counts in the wrong second.
 
 ## Verify before calling anything done
 
