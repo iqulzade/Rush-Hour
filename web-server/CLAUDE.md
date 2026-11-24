@@ -53,6 +53,7 @@ web-server/
     db.py          schema and queries
   static/          index.html (Live + Game tabs), admin.html, js/, css/   (step 5)
   tools/           run_app.py (dev run), test_game.py (full test games),
+                   check_stream.py (diagnosis: reads JOBS, see rule 7),
                    make_dev_secrets.py (the user runs it once)
   tests/
   nats/            nats.conf, install-nats.ps1 (admin), setup_stream.py (JOBS stream +
@@ -143,13 +144,16 @@ would show when they start).
   127.0.0.1, so no inbound rule.
 - Paths in code: use `pathlib`, never hard-coded backslashes.
 - Secrets (NATS app password, admin token, cookie key) come from environment
-  variables: on the service in step 4b; for local runs `tools/run_app.py` and
-  `tools/test_game.py` load `secrets/dev.env`, which the user creates with
-  `tools/make_dev_secrets.py`. Claude never opens, prints or commits that file.
+  variables: on the service in step 4b; for local runs `tools/run_app.py`,
+  `tools/test_game.py` and `tools/check_stream.py` load `secrets/dev.env`, which the user
+  creates with `tools/make_dev_secrets.py`. Claude never opens, prints or commits that
+  file; new diagnostic scripts follow rule 7 of the root CLAUDE.md.
 
 ## Commands
 
 - Dev run: `.venv\Scripts\python tools\run_app.py` (127.0.0.1:8000, one worker).
 - Test games against the running app: `.venv\Scripts\python tools\test_game.py --games 3`
+- Starts stored once and on schedule: `.venv\Scripts\python tools\check_stream.py starts FROM TO`;
+  how late A and B were stamped: `.venv\Scripts\python tools\check_stream.py lateness [HOURS]`
 - Tests: `python -m pytest`
 - Restarting the Windows services needs the user (admin rights): ask, don't try.

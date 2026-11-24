@@ -31,6 +31,10 @@ Full design: `docs/architecture.md` (read it before any structural change).
 6. **Never touch the 17 project jobs** or anything root-owned on 10.13.2.4. `deploy`
    has no sudo by design; do not ask for it and do not work around it.
 7. **Never read or print secrets.** `.env` files and `secrets/` stay out of context.
+   A diagnostic script may load `web-server/secrets/dev.env` into its own process only if
+   it is committed in `web-server/tools/`, the user has seen it before it runs (again
+   after every change), it only reads the stream, and it never prints or logs a value.
+   (`run_app.py` and `test_game.py` load it to run the app and play test games.)
 
 ## Repo map
 
