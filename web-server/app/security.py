@@ -12,7 +12,9 @@ import unicodedata
 from collections import defaultdict, deque
 
 from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
 from slowapi import Limiter, _rate_limit_exceeded_handler
+from starlette.datastructures import Headers
 
 COOKIE = "rush_player"
 NICKNAME_MAX = 16
@@ -43,22 +45,24 @@ COMMON_HEADERS = [(b"x-content-type-options", b"nosniff"), (b"x-frame-options", 
                   (b"referrer-policy", b"no-referrer")]
 DATA_HEADERS = [(b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'")]
 NO_STORE = [(b"cache-control", b"no-store")]
+HSTS = [(b"strict-transport-security", b"max-age=86400")]     # HTTPS only, for a day
 
 
 class SecurityHeaders:
     """Adds security headers to every HTTP response. Pure ASGI on purpose: it changes only
     the response start, so SSE bodies stream through untouched (Starlette's
     BaseHTTPMiddleware and slowapi's middleware both get in the way of streaming). JSON
-    under /api/ is never stored by any cache; the pages of step 5 set their own policy."""
+    under /api/ is never stored by any cache; the pages of step 5 set their own policy.
+    With `hsts` (behind Cloudflare) browsers are told to use HTTPS only."""
 
-    def __init__(self, app):
-        self.app = app
+    def __init__(self, app, hsts=False):
+        self.app, self.hsts = app, hsts
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         path = scope["path"]
-        extra = list(COMMON_HEADERS)
+        extra = COMMON_HEADERS + (HSTS if self.hsts else [])
         if path.startswith(("/api/", "/stream/")):
             extra += DATA_HEADERS
         if path.startswith("/api/"):
@@ -70,6 +74,26 @@ class SecurityHeaders:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+ADMIN_PATH = "/api/admin"
+
+
+class AdminNameOnly:
+    """Service mode: admin routes exist only on the admin name, where Cloudflare Access asks
+    for a login first. On any other name every method gets the 404 of an unknown path. It
+    goes by the decoded path, as the router does, so odd spellings of a URL cannot reach
+    a route around it. Pure ASGI, so streams pass untouched."""
+
+    def __init__(self, app, admin_host):
+        self.app, self.admin_host = app, admin_host
+
+    async def __call__(self, scope, receive, send):
+        app = self.app
+        if scope["type"] == "http" and scope["path"].startswith(ADMIN_PATH):
+            if Headers(scope=scope).get("host", "").split(":")[0] != self.admin_host:
+                app = JSONResponse({"detail": "Not Found"}, status_code=404)
+        await app(scope, receive, send)
 
 
 # ---- PIN and nicknames ----------------------------------------------------------------

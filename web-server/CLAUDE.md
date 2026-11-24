@@ -43,18 +43,22 @@ One worker on purpose: a single process is the one authority for game state.
 web-server/
   app/
     main.py        FastAPI app (create_app), routes, lifespan (ingest, clock, deadline)
+    serve.py       runs it under uvicorn, the same way as the service and locally
     config.py      settings from environment variables; secrets never printed
-    ingest.py      durable JetStream consumer "rush-app" on jobs.> -> SQLite -> hub;
-                   stores each event id once (unique constraint) and ignores ids it
-                   already has, even after JetStream's 24 h duplicate window
+    ingest.py      durable JetStream consumer on jobs.> -> SQLite -> hub ("rush-app" in
+                   local runs, "rush-service" in the service); stores each event id once
+                   (unique constraint) and ignores ids it already has, even after
+                   JetStream's 24 h duplicate window
     engine.py      game state machine, deadline, scoring (pure functions, tested)
     streams.py     hub (ids, replay buffer), /stream/live and /stream/game (SSE)
-    security.py    secrecy filter, player cookie, PIN, nicknames, rate limits, admin check
+    security.py    secrecy filter, headers, names, player cookie, PIN, nicknames, rate
+                   limits, admin check
     clock.py       NTP offset to 10.13.2.4 every 64 s (the Start gate)
     db.py          schema and queries
   static/          index.html (Live + Game tabs), admin.html, js/, css/   (step 5)
   tools/           run_app.py (dev run), test_game.py (full test games),
                    check_stream.py (diagnosis: reads JOBS, see rule 7),
+                   public_dns.py (the online checks' public name lookup),
                    make_dev_secrets.py (the user runs it once)
   tests/
   nats/            nats.conf, install-nats.ps1 (admin), setup_stream.py (JOBS stream +
@@ -117,13 +121,24 @@ would show when they start).
   cookies, rate-limit hits (at most once a minute per client and route).
 - Nicknames are NFKC-normalized (a fullwidth "Ａyla" is "Ayla"); any script is allowed.
 
-## For step 4b (not done in 4a)
+## Service mode (step 4b)
 
-- `RUSH_COOKIE_SECURE=1` (HTTPS through Cloudflare) and HSTS.
-- Admin routes only on the admin hostname, with Cloudflare Access's JWT checked; the
-  token stays as a second factor.
+- `RUSH_COOKIE_SECURE=1`, `RUSH_PUBLIC_HOST` (rush.baysarb.com) and `RUSH_ADMIN_HOST`
+  (rush-admin.baysarb.com) belong together; `config.py` refuses half of it. The app then
+  answers only these two names, cookies are Secure and HSTS is on (one day). Local runs
+  set none of them.
+- Admin needs three things: Cloudflare Access's login on the admin name (cloudflared
+  checks its JWT itself), the admin name, and the token. Admin routes exist only on that
+  name: elsewhere every method gets the 404 of an unknown path. `security.AdminNameOnly`
+  goes by the decoded path, as the router does; a test checks that every route with the
+  admin check lies under `/api/admin`. No path rules in the tunnel: Cloudflare documents
+  that odd URLs can slip past them.
+- `app/serve.py` runs uvicorn the same way for the service and for local runs:
+  `limit_concurrency` 400, proxy headers off (`client_ip` takes CF-Connecting-IP, and only
+  from this machine), and a taken port is refused before the app can take events.
+- The service has its own durable consumer and database, so a local run on another port
+  works next to it.
 - Cloudflare must never cache `/api` or `/stream`.
-- The service runs with the same `limit_concurrency` as `tools/run_app.py`.
 
 ## SSE through Cloudflare
 
@@ -154,7 +169,8 @@ would show when they start).
 
 ## Commands
 
-- Dev run: `.venv\Scripts\python tools\run_app.py` (127.0.0.1:8000, one worker).
+- Dev run: `.venv\Scripts\python tools\run_app.py` (127.0.0.1:8000, one worker; `--port 8001`
+  next to the service).
 - Test games against the running app: `.venv\Scripts\python tools\test_game.py --games 3`
 - Starts stored once and on schedule: `.venv\Scripts\python tools\check_stream.py starts FROM TO`;
   how late A and B were stamped: `.venv\Scripts\python tools\check_stream.py lateness [HOURS]`

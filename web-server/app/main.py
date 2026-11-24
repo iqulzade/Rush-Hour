@@ -1,9 +1,8 @@
 """The FastAPI app: routes, and the lifespan that runs ingest, the clock and the deadline.
 
-One worker, so one process is the authority for the game:
-    python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
-(`tools/run_app.py` does this with the secrets from web-server/secrets/dev.env.)
-Every public response and stream message passes the secrecy filter (security.public).
+One worker, so one process is the authority for the game (`app/serve.py` runs it, for the
+service and for local runs). Every public response and stream message passes the secrecy
+filter (security.public).
 """
 
 import asyncio
@@ -18,6 +17,7 @@ from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse
 from pydantic import BaseModel, ConfigDict, Field
 from slowapi.errors import RateLimitExceeded
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import clock, config, security, streams
 from .db import DB
@@ -73,7 +73,11 @@ def create_app(settings=None, *, clock_us=None, background=True, guess_us=None):
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
                   max_body_size=MAX_BODY)
-    app.add_middleware(security.SecurityHeaders)
+    if settings.admin_host:                 # service mode: two names, admin routes on one of them
+        app.add_middleware(security.AdminNameOnly, admin_host=settings.admin_host)
+        app.add_middleware(TrustedHostMiddleware, www_redirect=False,
+                           allowed_hosts=[settings.public_host, settings.admin_host])
+    app.add_middleware(security.SecurityHeaders, hsts=settings.cookie_secure)     # outermost
     app.state.settings, app.state.db, app.state.hub = settings, db, hub
     app.state.game, app.state.ingest, app.state.limiter = game, ingest, limiter
     app.state.admin_guard, app.state.rate_log = security.AdminGuard(), security.Throttle()

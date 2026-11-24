@@ -1,12 +1,13 @@
-"""Run the app on 127.0.0.1:8000 with the secrets from web-server/secrets/dev.env.
+"""Run the app on 127.0.0.1 with the secrets from web-server/secrets/dev.env.
 
-    web-server\\.venv\\Scripts\\python web-server\\tools\\run_app.py
+    web-server\\.venv\\Scripts\\python web-server\\tools\\run_app.py [--port 8000]
 
 The file is read into this process's environment and never printed (rule 7). Create
-it once with tools/make_dev_secrets.py.
+it once with tools/make_dev_secrets.py. Next to the service rush-app, which has port
+8000, use --port 8001: a local run has its own durable consumer and its own database.
 """
 
-import logging
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -27,16 +28,14 @@ def load_secrets(path=SECRETS):
 
 
 def main():
-    import uvicorn
-
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
     os.chdir(WEB)                       # the app runs from web-server/, which has no .env
     sys.path.insert(0, str(WEB))
+    from app.serve import serve
     load_secrets()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    # limit_concurrency: beyond 400 open connections uvicorn answers 503, so a flood of
-    # streams cannot exhaust the server (a class needs about 2 per phone).
-    uvicorn.run("app.main:create_app", factory=True, host="127.0.0.1", port=8000, workers=1,
-                access_log=False, log_config=None, limit_concurrency=400)
+    serve(args.port)
 
 
 if __name__ == "__main__":

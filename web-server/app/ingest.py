@@ -19,7 +19,6 @@ from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
 
 from .engine import US, now_us
 
-DURABLE = "rush-app"
 BATCH = 256
 EARLIEST_US = 1_600_000_000 * US     # 13 Sep 2020: the floor job-agent's sane() uses
 AHEAD_US = 60 * US                   # no start is stamped more than 60 s after server time
@@ -134,13 +133,13 @@ class Ingest:
                                         max_reconnect_attempts=-1, reconnect_time_wait=2,
                                         error_cb=self._error, disconnected_cb=self._disconnected,
                                         reconnected_cb=self._reconnected)
-                config = ConsumerConfig(durable_name=DURABLE, ack_policy=AckPolicy.EXPLICIT,
+                config = ConsumerConfig(durable_name=s.durable, ack_policy=AckPolicy.EXPLICIT,
                                         deliver_policy=DeliverPolicy.BY_START_TIME,
                                         opt_start_time=local_midnight_utc())  # first start only
-                sub = await nc.jetstream().pull_subscribe("jobs.>", durable=DURABLE, stream="JOBS",
+                sub = await nc.jetstream().pull_subscribe("jobs.>", durable=s.durable, stream="JOBS",
                                                           config=config, inbox_prefix=b"_INBOX_app.")
                 self.connected = True
-                log.info("consuming JOBS as %s (durable %s)", s.nats_user, DURABLE)
+                log.info("consuming JOBS as %s (durable %s)", s.nats_user, s.durable)
                 # Drain any backlog in big batches; once caught up, fetch one message at a
                 # time: a batch fetch waits for its batch to fill, which would delay each start.
                 batch = BATCH

@@ -2,9 +2,14 @@
 
     web-server\\.venv\\Scripts\\python web-server\\tools\\test_game.py [--games 1] [--players 30]
                                                                         [--seconds 60] [--url URL]
+The service rush-app answers only its two names, so there:
+    --public-host rush.baysarb.com --admin-host rush-admin.baysarb.com
+Through Cloudflare (players and streams online, admin calls on this machine):
+    --url https://rush.baysarb.com --public-dns
+    --admin-url http://127.0.0.1:8000 --admin-host rush-admin.baysarb.com
 
-Needs the app running (tools/run_app.py) and web-server/secrets/dev.env: the admin token,
-and the app password for the recount from the stream. It prints no secret. Each game:
+Needs the app running and web-server/secrets/dev.env: the admin token, and the app
+password for the recount from the stream. It prints no secret. Each game:
   1. a new game; the players join; both public streams are recorded;
   2. Start as soon as it is allowed (clock and watermark), play --seconds, Stop;
   3. the players answer near the model while a few try what the rules refuse;
@@ -22,6 +27,7 @@ import os
 import random
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import nats
@@ -30,10 +36,12 @@ WEB = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(WEB / "tools"), str(WEB / "nats"), str(WEB.parent / "shared")]
 from check_starts import read_stream                               # noqa: E402
 from game_model import q1 as model_q1, q2_expected as model_q2     # noqa: E402
+from public_dns import use_public_dns                              # noqa: E402
 from run_app import load_secrets                                   # noqa: E402
 
 US = 1_000_000
 NATS_URL = "nats://10.13.2.3:4222"
+TLS = httpx.create_ssl_context()         # shared: making one per player takes 0.25 s each
 SECRET_KEYS = {"q1", "q2", "timeline", "meetings", "c_hits", "late_stamps", "missing",
                "late_starts", "late_warning", "leaderboard", "guesses", "score"}
 
@@ -91,17 +99,28 @@ async def record(client, path, out):
                     data.append(value)
 
 
+def client(url, host, **headers):
+    """A client for `url` that asks for the name `host` (by default the one in the URL)."""
+    if host:
+        headers["Host"] = host
+    return httpx.AsyncClient(base_url=url, headers=headers, timeout=10, verify=TLS)
+
+
 class Player:
-    def __init__(self, url, nickname):
+    def __init__(self, args, nickname):
         self.nickname = nickname
-        self.http = httpx.AsyncClient(base_url=url, timeout=10)     # its own cookie
+        self.http = client(args.url, args.public_host)
         self.sent = {}                                               # answers the server took
 
     async def post(self, path, body):
         return await self.http.post(path, json=body)
 
     async def join(self, pin):
-        return await self.post("/api/join", {"pin": pin, "nickname": self.nickname})
+        response = await self.post("/api/join", {"pin": pin, "nickname": self.nickname})
+        if "set-cookie" in response.headers:     # kept by hand: a Secure cookie would not go
+            self.http.headers["cookie"] = response.headers["set-cookie"].split(";")[0]
+            self.http.cookies.clear()            # back over this machine's plain HTTP
+        return response
 
     async def answer(self, question, value):
         response = await self.post("/api/answer", {"question": question, "value": value})
@@ -165,9 +184,9 @@ def score(answer, actual, top):
 
 async def play(args, token, number, rep):
     rnd = random.Random()
-    auth = {"Authorization": f"Bearer {token}"}
-    async with httpx.AsyncClient(base_url=args.url, headers=auth, timeout=10) as admin, \
-               httpx.AsyncClient(base_url=args.url, timeout=10) as public:
+    async with client(args.admin_url or args.url, args.admin_host,
+                      Authorization=f"Bearer {token}") as admin, \
+               client(args.url, args.public_host) as public:
         status = (await admin.get("/api/admin/status")).json()
         if status["state"] in ("revealed", "discarded"):
             status = (await admin.post("/api/admin/new-game")).json()
@@ -178,7 +197,7 @@ async def play(args, token, number, rep):
         print(f"\n=== test game {number}: game {gid}, {args.players} players, {args.seconds} s ===")
         streams = {"live": [], "game": []}
         recorders = [asyncio.create_task(record(public, f"/stream/{ch}", streams[ch])) for ch in streams]
-        players = [Player(args.url, f"g{gid}p{i:02d}") for i in range(args.players)]
+        players = [Player(args, f"g{gid}p{i:02d}") for i in range(args.players)]
         refused, seen = [], []            # (action, expected status, got); public leaks
         try:
             await asyncio.sleep(0.5)      # both recorders connected
@@ -195,7 +214,7 @@ async def play(args, token, number, rep):
                      f"{status['watermark_lag_s']:.1f} s old (limit 10 s)")
             start = (await admin.post("/api/admin/start")).json()
             await asyncio.sleep(1)
-            late = Player(args.url, f"g{gid}late")
+            late = Player(args, f"g{gid}late")
             r = await late.join(pin)
             rep.check(r.status_code == 200, "a player can still join while Running")
             players.append(late)
@@ -306,8 +325,16 @@ def main():
     parser.add_argument("--players", type=int, default=30)
     parser.add_argument("--seconds", type=int, default=60, help="how long each game runs")
     parser.add_argument("--guess", type=int, default=60, help="the app's guessing time")
-    parser.add_argument("--url", default="http://127.0.0.1:8000")
+    parser.add_argument("--url", default="http://127.0.0.1:8000", help="players and streams")
+    parser.add_argument("--public-host", help="the name players ask for, if it is not in --url")
+    parser.add_argument("--admin-url", help="admin calls (default: --url)")
+    parser.add_argument("--admin-host", help="the name admin calls ask for")
+    parser.add_argument("--public-dns", action="store_true", help="look the name up at a public DNS server")
     args = parser.parse_args()
+    if urlsplit(args.admin_url or args.url).hostname not in ("127.0.0.1", "localhost"):
+        parser.error("admin calls carry the token, so they go to this machine only: use --admin-url")
+    if args.public_dns:
+        use_public_dns(urlsplit(args.url).hostname)
     load_secrets()
     rep = Report()
     for number in range(1, args.games + 1):
