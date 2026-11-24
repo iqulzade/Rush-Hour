@@ -25,6 +25,7 @@ US = 1_000_000
 GUESS_US = 60 * US                           # Guessing lasts 60 s after Stop
 WARN_US = 6 * US                             # no final counts by Stop + 1 s + 5 s: warn (A and B
                                              # leave gaps of up to 4 s; the heartbeat adds up to 1 s)
+LATE_US = 900_000                            # the admin page warns about a start later than this
 CLOCK_MAX_AGE_S = 130                        # Start needs an offset measured this recently
 SCHEDULES = {"a": (2, 4), "b": (0, 6)}       # (r, m): game-a.timer *:*:02/4, game-b.timer *:*:00/6
 TOPS = {1: 1000, 2: 2000}                    # the most points for question 1 and 2
@@ -89,6 +90,42 @@ def late_stamps(starts, S, E):
     missing = [{"job": job, "due_s": s} for s in range(S, E) for job, (r, m) in SCHEDULES.items()
                if s % m == r and s not in stamped[job]]
     return sorted(late, key=lambda x: x["ts_us"]), missing
+
+
+def slow_starts(starts, S, E, read_to_us):
+    """The A and B starts of the window [S, E) more than 900 ms late, for the admin page's
+    warning. It changes no count.
+
+    starts: (job, ts_us) stamped in [S, E + 6) s; read_to_us: the watermark. A start is of
+    the window if its due second or its stamp lies in it. A due second that holds no start
+    is listed, with no stamp, once the journal is read more than 900 ms past it. C has no
+    due second, because its delay is random, so it cannot be late.
+    """
+    late, started = [], set()
+    for job, ts in starts:
+        if job not in SCHEDULES:
+            continue
+        r, m = SCHEDULES[job]
+        s = ts // US
+        due = s - (s - r) % m
+        started.add((job, due))
+        delay = ts - due * US
+        if delay > LATE_US and (S <= due < E or S <= s < E):
+            late.append({"job": job, "due_s": due, "ts_us": ts, "delay_us": delay})
+    late += [{"job": job, "due_s": due, "ts_us": None, "delay_us": None}
+             for due in range(S, E) for job, (r, m) in SCHEDULES.items()
+             if due % m == r and (job, due) not in started and read_to_us > due * US + LATE_US]
+    return sorted(late, key=lambda x: (x["due_s"], x["job"]))
+
+
+def late_text(late):
+    """The admin page's warning about slow_starts(), or None. It names no job and no time,
+    because the admin screen may be projected during a game."""
+    if not late:
+        return None
+    one = len(late) == 1
+    return (f"{len(late)} A or B {'start' if one else 'starts'} of this game {'was' if one else 'were'} "
+            f"more than {LATE_US // 1000} ms late (at 1000 ms a start counts in the wrong second)")
 
 
 def score(answer, actual, top):
@@ -265,6 +302,17 @@ class Game:
         # No number: the watermark is the stamp of an A, B or C start, still secret here.
         return "counts not final: job-agent has sent no game start stamped Stop + 1 s or later"
 
+    def late_starts(self):
+        """The A and B starts of this game's window (so far, while Running) that were more
+        than 900 ms late."""
+        start, stop = self.row["start_us"], self.row["stop_us"]
+        if self.state == "running":
+            stop = self.now_us()
+        if start is None or stop is None:
+            return []                   # Lobby, or discarded before Stop: no window
+        S, E = window(start, stop)
+        return slow_starts(self.db.game_starts(S * US, (E + 6) * US), S, E, self.watermark_us or 0)
+
     def reveal(self):
         self._require("locked", "Reveal")
         if not self.counts_final():
@@ -382,6 +430,7 @@ class Game:
         answers = self.db.answers(self.game_id)
         lag = None if self.watermark_us is None else (now - self.watermark_us) / US
         hidden = r["state"] in security.HIDDEN
+        late = self.late_starts()
         status = {
             "type": "admin", "game_id": r["id"], "state": r["state"], "pin": r["pin"],
             "players": self.db.player_count(r["id"]),
@@ -394,6 +443,8 @@ class Game:
             "watermark_lag_s": None if hidden else lag,
             "counts_final": self.counts_final(),
             "warning": self.counts_warning(),
+            "late_warning": late_text(late),
+            "late_starts": None if hidden else late,
             "can": {"new_game": r["state"] in ENDED, "start": r["state"] == "lobby" and ok,
                     "stop": r["state"] == "running",
                     "reveal": r["state"] == "locked" and self.counts_final(),

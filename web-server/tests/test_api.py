@@ -188,11 +188,16 @@ def test_admin_status_does_not_move_with_a_b_c_starts_during_a_game(app, client,
         game.now_us.advance(60)
         game.lock_if_due()
     assert game.state == state
-    stamp = (game.row["stop_us"] or game.now_us()) - 5 * US
-    ingest.handle([heartbeat_msg(stamp)])
+    first, end = game.row["start_us"] // US, (game.row["stop_us"] or game.now_us()) // US
+    starts = sorted([(s * US + 9_000, "a") for s in range(first, end) if s % 4 == 2]
+                    + [(s * US + 20_000, "b") for s in range(first, end) if s % 6 == 0]
+                    + [(s * US + 400_000, "c") for s in range(first, end) if s % 10 == 7])
+    early, later = starts[:5], starts[5:]
+    ingest.handle([start_msg(job, ts) for ts, job in early] + [heartbeat_msg(early[-1][0])])
     before = client.get("/api/admin/status", headers=AUTH).json()
-    for job, later in (("a", 1 * US), ("c", 2 * US), ("b", 3 * US)):   # each with its own heartbeat
-        ingest.handle([start_msg(job, stamp + later), heartbeat_msg(stamp + later)])
+    assert before["late_warning"] is None and len(later) >= 9
+    for ts, job in later:                             # each with its own heartbeat
+        ingest.handle([start_msg(job, ts), heartbeat_msg(ts)])
         assert client.get("/api/admin/status", headers=AUTH).json() == before
 
 

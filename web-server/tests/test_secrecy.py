@@ -18,7 +18,7 @@ PUBLIC = {("GET", "/api/state"), ("POST", "/api/join"), ("POST", "/api/answer"),
           ("GET", "/api/results"), ("GET", "/api/health"), ("GET", "/stream/live"),
           ("GET", "/stream/game")}
 SECRET_KEYS = {"q1", "q2", "timeline", "meetings", "c_hits", "late_stamps", "missing",
-               "leaderboard", "guesses", "score"}
+               "late_starts", "late_warning", "leaderboard", "guesses", "score"}
 
 
 def leaks(obj):

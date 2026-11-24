@@ -8,7 +8,8 @@ from conftest import NOW, US, FakeClock
 from game_model import q1 as model_q1, q2_expected as model_q2
 
 from app.db import DB
-from app.engine import Game, GameError, late_stamps, leaderboard, real_counts, score, window
+from app.engine import (Game, GameError, late_stamps, leaderboard, real_counts, score, slow_starts,
+                        window)
 from app.streams import Hub
 
 
@@ -82,6 +83,50 @@ def test_a_b_start_stamped_a_second_late_lowers_q1_and_is_listed():
 def test_on_time_stamps_give_no_late_stamps():
     S, E = 2000, 2120
     assert late_stamps(schedule(S, E, random.Random(2)), S, E) == ([], [])
+
+
+# ---- starts more than 900 ms late (the admin page's warning) ------------------------------
+
+def moved(starts, job, due_s, delay_us):
+    """The same starts, with the one of `job` due at due_s stamped delay_us after that second."""
+    return sorted(((j, due_s * US + delay_us) if j == job and ts // US == due_s else (j, ts)
+                   for j, ts in starts), key=lambda x: x[1])
+
+
+@pytest.mark.parametrize("delay_us, listed", [(532_900, False), (900_000, False), (900_001, True),
+                                              (1_200_000, True)])
+def test_a_start_more_than_900_ms_late_is_listed(delay_us, listed):
+    S, E = 1000, 1060
+    starts = moved(schedule(S, E + 10, random.Random(1)), "b", 1026, delay_us)
+    assert slow_starts(starts, S, E, (E + 10) * US) == ([
+        {"job": "b", "due_s": 1026, "ts_us": 1026 * US + delay_us, "delay_us": delay_us}] if listed else [])
+
+
+def test_late_starts_count_for_the_window_by_their_due_second_or_their_stamp():
+    S, E = 1000, 1060
+    starts = schedule(S, E + 10, random.Random(3))
+    late = slow_starts(starts + [("a", 1000 * US + 100_000)], S, E, 0)      # due at 998
+    assert [(x["job"], x["due_s"], x["delay_us"]) for x in late] == [("a", 998, 2_100_000)]
+    late = slow_starts(moved(starts, "a", 1058, 2_500_000), S, E, 0)        # stamped at 1060.5
+    assert [(x["job"], x["due_s"], x["delay_us"]) for x in late] == [("a", 1058, 2_500_000)]
+    assert slow_starts(moved(starts, "a", 1062, 950_000), S, E, 0) == []    # due after the window
+
+
+def test_a_due_second_without_a_start_is_listed_once_the_journal_is_read_900_ms_past_it():
+    S, E = 1000, 1060
+    starts = [(job, ts) for job, ts in schedule(S, E + 10, random.Random(4))
+              if not (job == "a" and ts // US == 1030)]
+    assert slow_starts(starts, S, E, 1030 * US + 900_000) == []
+    assert slow_starts(starts, S, E, 1030 * US + 900_001) == [
+        {"job": "a", "due_s": 1030, "ts_us": None, "delay_us": None}]
+
+
+def test_an_ordinary_window_has_no_late_starts():
+    rnd = random.Random(5)
+    for _ in range(50):
+        S = NOW // US + rnd.randrange(100_000)
+        E = S + rnd.randrange(0, 600)
+        assert slow_starts(schedule(S, E + 10, rnd), S, E, (E + 10) * US) == []
 
 
 # ---- scores -------------------------------------------------------------------------------
@@ -241,6 +286,79 @@ def test_results_use_plain_stamps_and_show_the_model_only_beside_them(game):
     assert r["leaderboard"][0] == {"rank": 1, "nickname": "Ayla", "answer1": model_q1(S, E),
                                    "answer2": None, "score1": 1000, "score2": 0, "total": 1000}
     assert "player_id" not in str(r)                  # ids stay on the server
+
+
+def store(game, starts):
+    game.db.add_events([(f"id-{job}-{ts}", "game", job, ts, "h", "", i, ts)
+                        for i, (job, ts) in enumerate(starts)])
+
+
+def test_the_admin_page_warns_about_a_start_over_900_ms_late(game):
+    game.start()
+    S = game.row["start_us"] // US + 1
+    due = next(s for s in range(S + 5, S + 20) if s % 12 == 6)          # A and B meet here
+    starts = moved(schedule(S, S + 80, random.Random(6)), "b", due, 950_000)
+    seen = {}
+
+    def look():
+        """The status once everything up to now is stored and read."""
+        now = game.clock()
+        store(game, [x for x in starts if x[1] <= now])                  # stored once each
+        game.set_watermark(max(ts for _, ts in starts if ts <= now))
+        return game.admin_status()
+
+    game.clock.t = due * US + 900_000
+    seen["before"] = look()
+    game.clock.advance(5)
+    seen["running"] = look()
+    game.clock.t = game.row["start_us"] + 60 * US
+    game.stop()
+    game.clock.advance(5)
+    seen["guessing"] = look()
+    game.clock.advance(60)
+    game.lock_if_due()
+    seen["locked"] = look()
+    game.reveal()
+    seen["revealed"] = look()
+
+    assert seen["before"]["late_warning"] is None
+    text = ("1 A or B start of this game was more than 900 ms late "
+            "(at 1000 ms a start counts in the wrong second)")
+    for state in ("running", "guessing", "locked"):                      # no job, no time
+        assert (seen[state]["state"], seen[state]["late_warning"]) == (state, text)
+        assert seen[state]["late_starts"] is None
+    assert seen["revealed"]["late_warning"] == text
+    assert seen["revealed"]["late_starts"] == [
+        {"job": "b", "due_s": due, "ts_us": due * US + 950_000, "delay_us": 950_000}]
+    q1 = game.results()["q1"]
+    assert q1["log"] == q1["model"]                                      # the counts are unchanged
+
+
+def test_a_start_due_in_the_last_second_is_listed_with_its_real_stamp(game):
+    game.start()
+    S = game.row["start_us"] // US + 1
+    due = next(s for s in range(S + 40, S + 60) if s % 4 == 2)
+    E = due + 1                                                          # Stop in the next second
+    starts = moved(schedule(S, E + 20, random.Random(7)), "a", due, 1_200_000)
+    game.clock.t = E * US + 100_000
+    game.stop()
+    game.clock.advance(60)
+    game.lock_if_due()
+    store(game, starts)
+    game.set_watermark(starts[-1][1])
+    game.reveal()
+    assert game.admin_status()["late_starts"] == [
+        {"job": "a", "due_s": due, "ts_us": E * US + 200_000, "delay_us": 1_200_000}]
+
+
+def test_no_late_warning_without_a_window(game):
+    assert game.admin_status()["late_warning"] is None                   # Lobby
+    game.start()
+    game.clock.advance(30)
+    game.set_watermark(game.clock())                                     # nothing started in 30 s ...
+    assert game.admin_status()["late_warning"].startswith("11 A or B starts of this game were")
+    game.discard()                                                       # ... and it was discarded
+    assert game.admin_status()["late_warning"] is None
 
 
 @pytest.mark.parametrize("state", ["lobby", "running", "guessing", "locked"])

@@ -193,7 +193,9 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
    If Q1's model and log counts ever differ at Reveal, the page shows both and lists the
    late stamp (each A or B start stamped outside its scheduled second: the second, the
    stamp, the delay) and any scheduled second with no start. Never hide the difference.
-5. **Tabs:** Live tab first, then Game tab (states, rules, scoring, end charts).
+5. **Tabs:** Live tab first, then Game tab (states, rules, scoring, end charts). The admin
+   page shows the status's `warning` (counts not final) and `late_warning` (an A or B
+   start more than 900 ms late in this game's window).
 6. **Tests:** 10 full games with model == log for Q1 every time and C hitting about a
    third of its runs; 60 simulated players; restart app and stop agent mid-game; drop
    Wi-Fi on a phone; one classroom rehearsal with real phones.

@@ -79,6 +79,11 @@ a game without results, e.g. when job-agent is down after Stop and Reveal cannot
 - At Reveal the results always carry the late stamps (A or B starts stamped outside
   their scheduled second) and the scheduled seconds with no start; if Q1's model and
   log differ, the page shows both counts and these lists.
+- The admin status carries `late_warning` from Start on when an A or B start of the
+  game's window was more than 900 ms late, or has not come 900 ms after its second: at
+  1000 ms it counts in the wrong second. During a game the text names no job and no
+  time; `late_starts` lists them after Reveal or Discard. It changes no count. C has no
+  due second (its delay is random), so it cannot be late.
 
 ## Secrecy filter (rule 4 in the root CLAUDE.md)
 

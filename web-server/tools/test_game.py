@@ -35,7 +35,7 @@ from run_app import load_secrets                                   # noqa: E402
 US = 1_000_000
 NATS_URL = "nats://10.13.2.3:4222"
 SECRET_KEYS = {"q1", "q2", "timeline", "meetings", "c_hits", "late_stamps", "missing",
-               "leaderboard", "guesses", "score"}
+               "late_starts", "late_warning", "leaderboard", "guesses", "score"}
 
 
 class Report:
@@ -258,6 +258,8 @@ async def play(args, token, number, rep):
     rep.info(f"Q2: log {q2['log']}, model expects {q2['expected']:.2f}")
     if results["late_stamps"] or results["missing"]:
         rep.info(f"late stamps {results['late_stamps']}, scheduled seconds with no start {results['missing']}")
+    if status["late_warning"]:
+        rep.info(f"warning: {status['late_warning']}: {status['late_starts']}")
 
     for channel, msgs in streams.items():
         states = [(i, d.get("state")) for i, (event, d) in enumerate(msgs)
