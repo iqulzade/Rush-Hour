@@ -1,0 +1,20 @@
+<!-- WinSW 2.12.0 runs the app as the Windows service rush-app with this file. No secrets here:
+     they are in the service's registry key, written by deploy\web.ps1. -->
+<service>
+  <id>rush-app</id>
+  <name>Rush Hour app</name>
+  <description>Rush Hour game and graphs on 127.0.0.1:8000 (installed by deploy\web.ps1)</description>
+  <executable>%BASE%\python\python.exe</executable>
+  <arguments>-m app.serve</arguments>
+  <workingdirectory>%BASE%\web-server</workingdirectory>
+  <env name="PYTHONUNBUFFERED" value="1"/>
+  <env name="PYTHONDONTWRITEBYTECODE" value="1"/>
+  <env name="PYTHONNOUSERSITE" value="1"/>
+  <stoptimeout>15 sec</stoptimeout>
+  <onfailure action="restart" delay="5 sec"/>
+  <logpath>%BASE%\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>2048</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+</service>
