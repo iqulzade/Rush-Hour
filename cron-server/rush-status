@@ -51,3 +51,11 @@ awk '
 echo
 echo "== clock =="
 chronyc tracking 2>/dev/null | sed -n '1,6p' || echo "chronyc not available"
+echo
+echo "== deployed files (sha256) =="
+# Equal to sha256sum of the same file in cron-server/ at the deployed commit. ~/rush/state
+# (the NATS password and the cursor) and the venv are never opened.
+(cd "$HOME" && find rush .config/systemd/user \
+   \( -path rush/state -o -path rush/venv -o -name __pycache__ \) -prune -o -type f -print0 |
+   LC_ALL=C sort -z | xargs -0r sha256sum) || true
+sha256sum /usr/local/bin/rush-status

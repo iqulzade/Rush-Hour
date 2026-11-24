@@ -81,7 +81,8 @@ has linger enabled (user units run without a login).
   list of A and B starts stamped over 100 ms late in the last hour: at 1000 ms a start
   lands in the wrong second. Don't deploy during a game: a deploy's reload delayed
   stamps by 0.1–0.5 s on 23 Nov. `rush-status` is root-owned, so the user reinstalls it
-  after a change.
+  after a change. It also lists the sha256 of every deployed file (never `state/` or the
+  venv): after a deploy, compare them with `git ls-files cron-server | xargs sha256sum`.
 - `setup-root.sh` is for the user to run once as root. Never run or deploy it.
 
 ## Line endings
