@@ -52,7 +52,7 @@ def record(reader, seen, uid):
     while entry:
         s, _ = job_agent.match(entry, uid)
         if s:
-            seen.setdefault(s.cursor, (s.kind, s.job, s.ts_us, now_us()))
+            seen.setdefault(s.cursor, (s.kind, s.job, s.written_us, now_us()))
         entry = reader.get_next()
 
 
@@ -182,7 +182,7 @@ def sentinel(seconds=30, every_s=0.02):
                 while entry:
                     s, _ = job_agent.match(entry, uid)
                     if s:
-                        delays.append(now_us() - s.ts_us)
+                        delays.append(now_us() - s.written_us)
                     entry = main.get_next()
                 try:
                     await asyncio.wait_for(changed.wait(), timeout=1.0)

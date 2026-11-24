@@ -59,8 +59,10 @@ Only runs jobs and reports them; never takes runtime commands from the web serve
   `systemd-journal`) and publishes each start as `{id, job, kind, ts_us, host}` on
   `jobs.start.<kind>.<job>`. The journal cursor is the event id and the
   `Nats-Msg-Id`. It resumes from its saved cursor after any restart and publishes a
-  heartbeat every second with the watermark: the stamp of the newest A, B or C start it
-  has sent, never the clock, so it stands still if reading stops.
+  heartbeat every second with the watermark: when journald wrote the newest A, B or C
+  start it has sent, never the clock, so it stands still if reading stops.
+- A start's time (`ts_us`) is when its message reached journald
+  (`_SOURCE_REALTIME_TIMESTAMP`), so a busy journald cannot move it to another second.
 - Kept lean: only job-agent and chrony are added. Everything else is on 10.13.2.3.
 
 ## Between the servers

@@ -39,21 +39,26 @@ has linger enabled (user units run without a login).
 - Turns each job start into `{id, job, kind, ts_us, host}` (plus `note: "after boot"`
   for a timer run within 10 min of a boot) and publishes it to
   `jobs.start.<kind>.<job>` on NATS 10.13.2.3:4222 (`kind` is `game` or `project`).
-- `ts_us` = the entry's `__REALTIME_TIMESTAMP`. Never the send time. The journal stamps
-  a start about 9 ms after its timer fires (systemd's own delay: 6–11 ms for 99% of A
-  starts on 23 Nov), so a C run that fires in the last ms of its slot is stamped in the
-  next slot. The game counts it there; only `web-server/nats/check_starts.py` counts such
-  a run for its own slot, to check the timers.
+- `ts_us` = the entry's `_SOURCE_REALTIME_TIMESTAMP`: when the start's message reached
+  journald's socket (set by the kernel; it is also the time `journalctl -o short` shows).
+  Without that field, `__REALTIME_TIMESTAMP`: when journald wrote the entry, which is late
+  while journald is busy with its 5-minute sync or a rotation (24 Nov: A and B 0.91 s, a B
+  0.51 s, all three on time by the source time). Never the send time. A start is stamped
+  about 9 ms after its timer fires (systemd's own delay: 6–11 ms for 99% of A starts on
+  23 Nov), so a C run that fires in the last ms of its slot is stamped in the next slot.
+  The game counts it there; only `web-server/nats/check_starts.py` counts such a run for
+  its own slot, to check the timers.
 - `id` = the journal cursor, also sent as the `Nats-Msg-Id` header (dedup).
 - Saves the last cursor to `~/rush/state/cursor` after each acknowledged publish and
   resumes from it on start; with no cursor it starts from local midnight. The journal
   is the buffer. On SIGTERM it finishes the send in progress, so a stop sends nothing twice.
 - Every second publishes `jobs.heartbeat` with the watermark and the number of duplicates
-  the stream reported since the agent started. The watermark is the stamp of the newest
-  A, B or C start sent, never the clock, so it stands still when reading stops and the
-  lock then waits. Other entries do not move it: journald rotates one file at a time
-  (v259), so cron's lines can still be read while the game's file is not. A and B leave
-  gaps of up to 4 s, so in normal running it is up to about 4 s old.
+  the stream reported since the agent started. The watermark is when journald wrote
+  (`__REALTIME_TIMESTAMP`) the newest A, B or C start sent, never the clock, so it stands
+  still when reading stops and the lock then waits. Other entries do not move it:
+  journald rotates one file at a time (v259), so cron's lines can still be read while the
+  game's file is not. A and B leave gaps of up to 4 s, so in normal running it is up to
+  about 4 s old.
 - Matching, checked on real entries (23 Nov; `job_agent.match()` and its tests in
   `web-server/tests/`): one event per start. systemd: the "Starting ..." message
   (MESSAGE_ID 7d4958e842da4a758f6c1cdc7b36dcc5); its "Finished ..." message also has
@@ -78,9 +83,9 @@ has linger enabled (user units run without a login).
 - `install.sh` must stay idempotent, refuse to run as root, and only touch `~/rush`
   and `~/.config/systemd/user`.
 - Check: `ssh cron rush-status` (pre-approved, read-only). Before each game, read its
-  list of A and B starts stamped over 100 ms late in the last hour: at 1000 ms a start
-  lands in the wrong second. Don't deploy during a game: a deploy's reload delayed
-  stamps by 0.1–0.5 s on 23 Nov. `rush-status` is root-owned, so the user reinstalls it
+  list of A and B starts over 100 ms late in the last hour (by `ts_us`): at 1000 ms a
+  start lands in the wrong second. Don't deploy during a game: deploys made starts up to
+  0.9 s late on 23 and 24 Nov. `rush-status` is root-owned, so the user reinstalls it
   after a change. It also lists the sha256 of every deployed file (never `state/` or the
   venv): after a deploy, compare them with `git ls-files cron-server | xargs sha256sum`.
 - `setup-root.sh` is for the user to run once as root. Never run or deploy it.

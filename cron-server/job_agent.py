@@ -4,14 +4,17 @@
 Runs as deploy's user unit job-agent.service and follows the systemd journal, which is
 the buffer: nothing is lost while NATS or the agent is down.
   event      {id, job, kind, ts_us, host[, note]} on jobs.start.<kind>.<job>
-  ts_us      the entry's __REALTIME_TIMESTAMP (event time), never the send time
+  ts_us      when the start's message reached journald (_SOURCE_REALTIME_TIMESTAMP, set by
+             the kernel); without that field, when journald wrote it
+             (__REALTIME_TIMESTAMP). Never the send time
   id         the journal cursor, also sent as Nats-Msg-Id, so the stream drops repeats
   cursor     saved to ~/rush/state/cursor after each acknowledged publish; with none
              saved, the agent starts from local midnight
-  heartbeat  every second on jobs.heartbeat, with the watermark: watermark_us is the stamp
-             of the newest A, B or C start sent, never the clock. Every game start up to
-             it is in the stream, and it stands still if reading stops. Also counts the
-             repeats the stream reported since the start
+  heartbeat  every second on jobs.heartbeat, with the watermark: watermark_us is when
+             journald wrote (__REALTIME_TIMESTAMP) the newest A, B or C start sent, never
+             the clock. Every game start written up to it is in the stream, and it stands
+             still if reading stops. Also counts the repeats the stream reported since the
+             start
 The 17 project jobs are the JOBS of shared/team5_model.py (a test checks the names).
 
 Usage:
@@ -84,7 +87,7 @@ AFTER_BOOT_US = 10 * 60 * 1_000_000   # timer runs this soon after a boot: note 
 LOOK_S = 0.03                         # the watcher thread looks at the journal this often
 EARLIEST_US = 1_600_000_000 * 1_000_000   # 2020: anything older is a units mistake
 
-Start = namedtuple("Start", "kind job ts_us cursor note")
+Start = namedtuple("Start", "kind job ts_us written_us cursor note")
 
 
 # ---- Which journal entries are job starts (pure functions, tested on Windows) ----------
@@ -102,7 +105,13 @@ def text(value):
 
 
 def start(entry, kind, job, note=""):
-    return Start(kind, job, int(entry["__REALTIME_TIMESTAMP"]), text(entry["__CURSOR"]), note)
+    """journald stamps an entry when it gets to it, so while it is busy (its 5-minute sync,
+    a rotation) the written time is late: up to 0.92 s on 24 Nov, with the starts on time.
+    The source time is when the message reached journald's socket."""
+    written = int(entry["__REALTIME_TIMESTAMP"])
+    source = text(entry.get("_SOURCE_REALTIME_TIMESTAMP"))
+    return Start(kind, job, int(source) if source.isdigit() else written, written,
+                 text(entry["__CURSOR"]), note)
 
 
 def match(entry, uid):
@@ -185,6 +194,7 @@ def open_journal(matched=True):
         "_PID": bytes.decode,
         "_UID": bytes.decode,
         "__REALTIME_TIMESTAMP": int,
+        "_SOURCE_REALTIME_TIMESTAMP": int,
         "__MONOTONIC_TIMESTAMP": lambda m: int(m[0]),
     }
     reader = journal.Reader(converters=raw)
@@ -323,7 +333,7 @@ class Agent:
                         if not await self.publish(s):
                             return
                         if s.kind == "game":
-                            self.watermark_us = max(self.watermark_us, s.ts_us)
+                            self.watermark_us = max(self.watermark_us, s.written_us)
                     if self.stopping.is_set():
                         return
                     entry = self.reader.get_next()
@@ -418,15 +428,13 @@ def scan(frm, to, kind=None):
     uid = str(os.getuid())
     counts, problems = Counter(), Counter()
     for entry in reader:
-        ts = int(entry["__REALTIME_TIMESTAMP"])
-        if ts >= hi + 5_000_000:   # entries come in time order; read a little past TO
-            break
-        if not lo <= ts < hi:
-            continue
+        written = int(entry["__REALTIME_TIMESTAMP"])
+        if written >= hi + 5_000_000:   # entries come in the order written, a little after their
+            break                       # source time: read past TO
         s, problem = match(entry, uid)
-        if problem:
+        if problem and lo <= written < hi:
             problems[problem] += 1
-        if s and kind in (None, s.kind):
+        if s and lo <= s.ts_us < hi and kind in (None, s.kind):
             counts[(s.kind, s.job)] += 1
             print(f"{local(s.ts_us):%Y-%m-%d %H:%M:%S.%f}  {s.ts_us}  {s.kind:7}  {s.job}"
                   + (f"  ({s.note})" if s.note else ""))

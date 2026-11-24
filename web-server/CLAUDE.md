@@ -27,9 +27,10 @@ One worker on purpose: a single process is the one authority for game state.
   `q1(S, E)` gives question 1's exact answer and `q2_expected(S, E)` question 2's
   expected value. Import it; do not reimplement the math. Scoring uses the server's
   real counts; the model's numbers are shown only at Reveal.
-- The real Q1 and Q2 counts use the plain journal stamps (`ts_us`), exactly as the
-  counting rule in the root CLAUDE.md says: a start counts in the second its stamp falls
-  in and is never moved to another second or slot. Only `nats/check_starts.py` counts a
+- The real Q1 and Q2 counts use the plain journal stamps (`ts_us`: when the start's
+  message reached journald), exactly as the counting rule in the root CLAUDE.md says: a
+  start counts in the second its stamp falls in and is never moved to another second or
+  slot. Only `nats/check_starts.py` counts a
   late-stamped C run for its own slot, and only to check the timers.
 - `shared/team5_model.py` is the report's model of the 17 project jobs and stays as it
   is. The current schedule is V_NEW = `{**JOBS, **NEW_TIMES}` (two lines changed on

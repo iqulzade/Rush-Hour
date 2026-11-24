@@ -15,12 +15,13 @@ journalctl --user -u game-a.service -u game-b.service -u game-c.service \
   --since=-70s --no-pager -o short-precise | grep 'Starting' || true
 echo
 echo "== A/B stamp delays over 100 ms, last hour =="
-# A is due at seconds s = 2 (mod 4), B at s = 0 (mod 6). The delay is the journal stamp
-# (__REALTIME_TIMESTAMP, which job-agent sends as ts_us) minus that second. At 1000 ms
-# or more the start lands in the wrong second and Q1's log count differs from the model.
+# A is due at seconds s = 2 (mod 4), B at s = 0 (mod 6). The delay is the start's time, as
+# job-agent sends it (_SOURCE_REALTIME_TIMESTAMP: when its message reached journald, or
+# __REALTIME_TIMESTAMP without it), minus that second. At 1000 ms or more the start lands
+# in the wrong second and Q1's log count differs from the model.
 journalctl --user -u game-a.service -u game-b.service \
   MESSAGE_ID=7d4958e842da4a758f6c1cdc7b36dcc5 --since=-1h --no-pager \
-  -o export --output-fields=USER_UNIT |
+  -o export --output-fields=USER_UNIT,_SOURCE_REALTIME_TIMESTAMP |
 awk '
   function hms(s,   cmd, t) {
     cmd = "date -d @" sprintf("%.0f", s) " +%H:%M:%S"
@@ -28,7 +29,8 @@ awk '
     close(cmd)
     return t
   }
-  function check(   sec, back, delay) {
+  function check(   ts, sec, back, delay) {
+    ts = (source != "") ? source : written
     sec = substr(ts, 1, length(ts) - 6) + 0
     back = (job == "A") ? (sec - 2) % 4 : sec % 6
     delay = back * 1000 + substr(ts, length(ts) - 5) / 1000
@@ -36,12 +38,17 @@ awk '
     if (delay > max) { max = delay; at = sec - back; who = job }
     if (delay > 100 && ++late <= 20) printf "%s  %s  %.1f ms\n", hms(sec - back), job, delay
   }
-  /^__REALTIME_TIMESTAMP=/      { ts = substr($0, 22) }
-  /^USER_UNIT=game-a\.service$/ { job = "A" }
-  /^USER_UNIT=game-b\.service$/ { job = "B" }
-  /^$/                          { if (ts != "" && job != "") check(); ts = job = "" }
+  function entry() {
+    if (written != "" && job != "") check()
+    written = source = job = ""
+  }
+  /^__REALTIME_TIMESTAMP=/       { written = substr($0, 22) }
+  /^_SOURCE_REALTIME_TIMESTAMP=/ { source = substr($0, 28) }
+  /^USER_UNIT=game-a\.service$/  { job = "A" }
+  /^USER_UNIT=game-b\.service$/  { job = "B" }
+  /^$/                           { entry() }
   END {
-    if (ts != "" && job != "") check()
+    entry()
     if (n == 0) { print "no A or B starts in the last hour"; exit }
     if (late > 20) printf "... and %d more\n", late - 20
     printf "%d A and B starts, %d stamped over 100 ms late; slowest %.1f ms (%s at %s)\n",

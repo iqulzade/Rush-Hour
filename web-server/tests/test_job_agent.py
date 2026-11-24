@@ -37,12 +37,12 @@ def cron(command, user="root", **changes):
 def test_real_entries_give_one_start_each():
     got = [(s.kind, s.job, s.ts_us, s.note) for s in starts(SAMPLES)]
     assert got == [
-        ("game", "a", 1795440434008835, ""),
-        ("game", "a", 1795440438009828, ""),
-        ("project", "sysstat-collect", 1795440000056790, ""),
-        ("project", "cron-hourly", 1795439821151910, ""),
-        ("project", "health-check", 1795440001148477, ""),
-        ("project", "health-check", 1795440301352702, ""),
+        ("game", "a", 1795440434008287, ""),
+        ("game", "a", 1795440438008889, ""),
+        ("project", "sysstat-collect", 1795440000056251, ""),
+        ("project", "cron-hourly", 1795439821091846, ""),
+        ("project", "health-check", 1795440001146388, ""),
+        ("project", "health-check", 1795440301267552, ""),
     ]
 
 
@@ -53,10 +53,33 @@ def test_finished_and_deactivated_messages_are_not_starts():
         assert ja.match(e, UID) == (None, None)
 
 
-def test_id_is_the_cursor_and_time_is_the_journal_stamp():
+def test_id_is_the_cursor_and_time_is_when_the_message_reached_journald():
     s = ja.match(GAME_START, UID)[0]
     assert s.cursor == GAME_START["__CURSOR"]
-    assert s.ts_us == int(GAME_START["__REALTIME_TIMESTAMP"])   # not _SOURCE_REALTIME_TIMESTAMP
+    assert s.ts_us == int(GAME_START["_SOURCE_REALTIME_TIMESTAMP"])
+    assert s.written_us == int(GAME_START["__REALTIME_TIMESTAMP"]) == s.ts_us + 548
+
+
+def test_a_busy_journald_does_not_move_a_start():
+    """B at 06:27:54 on 24 Nov: it reached journald at .021185 and was written at .5329."""
+    b = {**GAME_START, "USER_UNIT": "game-b.service", "_SOURCE_REALTIME_TIMESTAMP": "1795487274021185",
+         "__REALTIME_TIMESTAMP": "1795487274532900"}
+    s = ja.match(b, UID)[0]
+    assert (s.job, s.ts_us, s.written_us) == ("b", 1795487274021185, 1795487274532900)
+    assert ja.event(s, "h")["ts_us"] == 1795487274021185
+
+
+@pytest.mark.parametrize("entry", [GAME_START, SYS_START, CRON_HOURLY, CRON_HEALTH])
+@pytest.mark.parametrize("as_text", [True, False])
+def test_without_the_source_time_the_written_time_is_used(entry, as_text):
+    """journalctl's JSON gives both times as text, python-systemd (with our converters) as
+    numbers; a missing source time falls back to when journald wrote the entry."""
+    written, source = int(entry["__REALTIME_TIMESTAMP"]), int(entry["_SOURCE_REALTIME_TIMESTAMP"])
+    kind = str if as_text else int
+    e = {**entry, "__REALTIME_TIMESTAMP": kind(written), "_SOURCE_REALTIME_TIMESTAMP": kind(source)}
+    assert (ja.match(e, UID)[0].ts_us, ja.match(e, UID)[0].written_us) == (source, written)
+    del e["_SOURCE_REALTIME_TIMESTAMP"]
+    assert (ja.match(e, UID)[0].ts_us, ja.match(e, UID)[0].written_us) == (written, written)
 
 
 def test_cron_entry_without_process_fields_still_counts():
@@ -158,7 +181,7 @@ def test_event_fields():
     s = ja.match(CRON_HEALTH, UID)[0]
     assert ja.event(s, "ubuntu-server") == {
         "id": CRON_HEALTH["__CURSOR"], "job": "health-check", "kind": "project",
-        "ts_us": 1795440001148477, "host": "ubuntu-server"}
+        "ts_us": 1795440001146388, "host": "ubuntu-server"}
     assert ja.subject(s) == "jobs.start.project.health-check"
     boot = ja.match({**SYS_START, "__MONOTONIC_TIMESTAMP": "5000000"}, UID)[0]
     assert ja.event(boot, "h")["note"] == "after boot"
@@ -319,16 +342,18 @@ def test_follow_keeps_reading_after_a_journal_rotation(tmp_path):
     assert [subject for subject, _ in js.sent] == ["jobs.start.game.a"] * len(game)
 
 
-# ---- the watermark: the newest A, B or C start sent, never the clock ----------------------
+# ---- the watermark: when journald wrote the newest A, B or C start sent, never the clock ---
 
-def game_start(job, ts_us):
-    """A real game start, as job `job`, with another journal stamp and cursor."""
-    return {**GAME_START, "USER_UNIT": f"game-{job}.service", "__REALTIME_TIMESTAMP": str(ts_us),
-            "__CURSOR": f"cursor-{job}-{ts_us}"}
+def game_start(job, written_us, lag_us=500):
+    """A real game start, as job `job`, that journald wrote at written_us, lag_us after the
+    message reached it."""
+    return {**GAME_START, "USER_UNIT": f"game-{job}.service", "__REALTIME_TIMESTAMP": str(written_us),
+            "_SOURCE_REALTIME_TIMESTAMP": str(written_us - lag_us), "__CURSOR": f"cursor-{job}-{written_us}"}
 
 
-def cron_start(ts_us):
-    return {**CRON_HEALTH, "__REALTIME_TIMESTAMP": str(ts_us), "__CURSOR": f"cursor-cron-{ts_us}"}
+def cron_start(written_us):
+    return {**CRON_HEALTH, "__REALTIME_TIMESTAMP": str(written_us),
+            "_SOURCE_REALTIME_TIMESTAMP": str(written_us - 500), "__CURSOR": f"cursor-cron-{written_us}"}
 
 
 def follow_while(agent, script):
@@ -368,13 +393,59 @@ def test_the_watermark_is_the_newest_game_start_sent_not_the_clock(tmp_path):
         await asyncio.sleep(0.05)
         seen.append(agent.watermark_us)              # cron lines are in another file: they do not move it
         for job, later in (("b", 4_000_000), ("c", 5_000_000)):
-            journal.append(game_start(job, t + later))
+            journal.append(game_start(job, t + later, lag_us=700_000))    # the written time counts
             await until_sent(js, len(js.sent) + 1)
             await asyncio.sleep(0.05)
             seen.append(agent.watermark_us)
         return seen
 
     assert follow_while(agent, script) == [0, t, t, t + 4_000_000, t + 5_000_000]
+
+
+def test_scan_lists_the_starts_by_their_own_time(monkeypatch, capsys):
+    """check_starts.py compares this listing with the stream, so both must put a start that
+    journald wrote late on the same side of the window's edges."""
+    class Journal(list):
+        def seek_realtime(self, t):
+            pass
+
+    lo, hi = 1795440000, 1795440060
+    entries = [game_start("a", lo * US + 400_000, lag_us=500_000),    # reached journald before FROM
+               game_start("b", lo * US + 900_000, lag_us=500_000),
+               game_start("c", hi * US + 300_000, lag_us=500_000),    # before TO, written after it
+               game_start("a", hi * US + 900_000, lag_us=500_000)]    # reached journald after TO
+    monkeypatch.setattr(ja, "open_journal", lambda: Journal(entries))
+    monkeypatch.setattr(ja.os, "getuid", lambda: int(UID), raising=False)
+    ja.scan(lo, hi)
+    lines = [x.split() for x in capsys.readouterr().out.splitlines() if x[:4] == "2026"]
+    assert [(p[4], int(p[2])) for p in lines] == [("b", lo * US + 400_000), ("c", hi * US - 200_000)]
+
+
+def test_the_reader_keeps_both_times_as_numbers(monkeypatch):
+    """python-systemd's own converter would turn the source time into a datetime, which
+    start() would not recognize: every start would silently fall back to the written time."""
+    import sys
+    import types
+
+    class Reader:
+        def __init__(self, converters):
+            self.converters, self.matches = converters, 0
+
+        def add_match(self, *matches):
+            self.matches += len(matches)
+
+        def add_disjunction(self):
+            pass
+
+    journal = types.SimpleNamespace(Reader=Reader)
+    monkeypatch.setitem(sys.modules, "systemd", types.SimpleNamespace(journal=journal))
+    monkeypatch.setitem(sys.modules, "systemd.journal", journal)
+    reader = ja.open_journal()
+    assert reader.converters["_SOURCE_REALTIME_TIMESTAMP"](b"1795440434008287") == 1795440434008287
+    assert reader.converters["__REALTIME_TIMESTAMP"](1795440434008835) == 1795440434008835
+    entry = {**GAME_START, "_SOURCE_REALTIME_TIMESTAMP": 1795440434008287,
+             "__REALTIME_TIMESTAMP": 1795440434008835}
+    assert ja.match(entry, UID)[0].ts_us == 1795440434008287 and reader.matches > 0
 
 
 class BlindReader(FakeReader):
