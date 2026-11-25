@@ -20,6 +20,12 @@ Set-ItemProperty -Path $cfg -Name MaxPollInterval      -Value 6   -Type DWord
 Set-ItemProperty -Path $cfg -Name UpdateInterval       -Value 100 -Type DWord
 Set-ItemProperty -Path $cfg -Name FrequencyCorrectRate -Value 2   -Type DWord
 
+# After 8 unanswered polls Windows drops a source; by default it tries again after 15 min and
+# doubles that up to 32 h (on 25 Nov it sat waiting for hours). Try again every minute.
+$client = 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpClient'
+Set-ItemProperty -Path $client -Name ResolvePeerBackoffMinutes  -Value 1 -Type DWord
+Set-ItemProperty -Path $client -Name ResolvePeerBackoffMaxTimes -Value 0 -Type DWord
+
 # 10.13.2.4 is the only time source, polled in client mode (0x8).
 w32tm /config /manualpeerlist:10.13.2.4,0x8 /syncfromflags:manual /update
 if ($LASTEXITCODE -ne 0) { throw "w32tm /config failed" }
