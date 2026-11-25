@@ -1,10 +1,12 @@
 """The test and check tools: the admin token never leaves this machine, and only the game's
 names are looked up at a public DNS server."""
 
+import asyncio
 import socket
 import struct
 import sys
 
+import httpx
 import pytest
 
 import public_dns
@@ -86,3 +88,92 @@ def test_an_answer_to_another_question_is_not_taken(monkeypatch):
     Socket.answers = [TimeoutError()] * 3
     with pytest.raises(OSError):
         public_dns.lookup("rush.test")
+
+
+# ---- test_game: what a killed app does to a game --------------------------------------------
+
+def test_the_recorder_connects_again_with_its_last_id():
+    asked = []
+
+    async def answer(request):
+        asked.append(request.headers.get("last-event-id"))
+        if len(asked) == 2:
+            return httpx.Response(503)                       # still starting
+
+        async def body():
+            yield b': ping\n\nid: run-7\nevent: state\ndata: {"n": 1}\n\n'
+            if len(asked) == 1:
+                raise httpx.ReadError("the app is gone")
+            await asyncio.sleep(60)
+        return httpx.Response(200, content=body())
+
+    async def scenario():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="http://rush.test")
+        recorder = tool.Recorder(client, "/stream/live")
+        task = asyncio.create_task(recorder.run())
+        for _ in range(200):
+            await asyncio.sleep(0.02)
+            if len(recorder.msgs) == 2:
+                break
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return recorder
+
+    recorder = asyncio.run(scenario())
+    assert asked == [None, "run-7", "run-7"]
+    assert recorder.connects == 2 and recorder.msgs == [("state", {"n": 1})] * 2
+
+
+RUNNING = {"state": "running", "game_id": 4, "start_us": 1_795_000_000_000_000}
+
+
+class Known:
+    def __init__(self, status):
+        self.http = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(status)),
+                                      base_url="http://rush.test")
+
+
+def watch(monkeypatch, states, players=(), minutes=1.0):
+    states = iter(states)
+
+    async def state(public):
+        return next(states)
+
+    monkeypatch.setattr(tool, "state_or_none", state)
+    rep = tool.Report()
+    asyncio.run(tool.watch_restart(None, list(players), RUNNING, minutes, rep))
+    return rep.failures
+
+
+@pytest.mark.parametrize("back, players, failures", [
+    (RUNNING, [200, 200], 0),
+    ({**RUNNING, "state": "lobby"}, [200], 1),               # the game was lost
+    ({**RUNNING, "game_id": 5}, [200], 1),                   # another game
+    ({**RUNNING, "start_us": None}, [200], 1),               # the Start was lost
+    (RUNNING, [200, 401], 1),                                # a player was forgotten
+])
+def test_the_restart_check_sees_what_got_lost(monkeypatch, back, players, failures):
+    states = [RUNNING, RUNNING, None, None, back]
+    assert watch(monkeypatch, states, map(Known, players)) == failures
+
+
+def test_the_restart_check_needs_a_restart_and_a_quick_one(monkeypatch):
+    assert watch(monkeypatch, [RUNNING] * 3, minutes=0) == 1             # nobody ended it
+    monkeypatch.setattr(tool, "RESTART_LIMIT_S", 0.05)
+    assert watch(monkeypatch, [None, None, None, RUNNING]) == 1          # back after 0.1 s or more
+
+
+def test_no_answer_is_no_state():
+    def answer(request):
+        if request.url.path != "/api/state":
+            return httpx.Response(500)
+        if answers[0] is None:
+            raise httpx.ConnectError("refused")
+        return httpx.Response(answers[0], json=RUNNING)
+
+    async def ask():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="http://rush.test") as client:
+            return await tool.state_or_none(client)
+
+    for answers, want in (([None], None), ([503], None), ([200], RUNNING)):
+        assert asyncio.run(ask()) == want

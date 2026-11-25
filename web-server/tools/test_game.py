@@ -8,6 +8,9 @@ Through Cloudflare (players and streams online, admin calls on this machine):
     --url https://rush.baysarb.com --public-dns
     --admin-url http://127.0.0.1:8000 --admin-host rush-admin.baysarb.com
 
+With --restart-wait MINUTES the game stays Running until somebody has ended the app's process
+and it is back (checked: within 10 s, the same game, the players still known).
+
 Needs the app running and web-server/secrets/dev.env: the admin token, and the app
 password for the recount from the stream. It prints no secret. Each game:
   1. a new game; the players join; both public streams are recorded;
@@ -26,6 +29,7 @@ import json
 import os
 import random
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -42,6 +46,7 @@ from run_app import load_secrets                                   # noqa: E402
 US = 1_000_000
 NATS_URL = "nats://10.13.2.3:4222"
 TLS = httpx.create_ssl_context()         # shared: making one per player takes 0.25 s each
+RESTART_LIMIT_S = 10
 SECRET_KEYS = {"q1", "q2", "timeline", "meetings", "c_hits", "late_stamps", "missing",
                "late_starts", "late_warning", "leaderboard", "guesses", "score"}
 
@@ -81,22 +86,44 @@ def leaks(obj):
     return None
 
 
-async def record(client, path, out):
-    """Append (event, data) for every SSE message of `path` to `out`, until cancelled."""
-    async with client.stream("GET", path, timeout=httpx.Timeout(10, read=None)) as response:
-        event, data = "message", []
-        async for line in response.aiter_lines():
-            if line == "":
-                if data:
-                    out.append((event, json.loads("\n".join(data))))
-                event, data = "message", []
-            elif not line.startswith(":"):              # ":" lines are keep-alive pings
-                name, _, value = line.partition(":")
-                value = value[1:] if value.startswith(" ") else value
-                if name == "event":
-                    event = value
-                elif name == "data":
-                    data.append(value)
+class Recorder:
+    """The (event, data) of every SSE message of `path`. Like a browser it connects again, with
+    the last id, when the connection ends; `connects` counts the connections."""
+
+    def __init__(self, client, path):
+        self.client, self.path = client, path
+        self.msgs, self.connects, self.last_id = [], 0, None
+
+    async def run(self):
+        while True:
+            try:
+                await self._listen()
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(0.5)
+
+    async def _listen(self):
+        headers = {"Last-Event-ID": self.last_id} if self.last_id else {}
+        async with self.client.stream("GET", self.path, headers=headers,
+                                      timeout=httpx.Timeout(10, read=None)) as response:
+            if response.status_code != 200:
+                return
+            self.connects += 1
+            event, data = "message", []
+            async for line in response.aiter_lines():
+                if line == "":
+                    if data:
+                        self.msgs.append((event, json.loads("\n".join(data))))
+                    event, data = "message", []
+                elif not line.startswith(":"):              # ":" lines are keep-alive pings
+                    name, _, value = line.partition(":")
+                    value = value[1:] if value.startswith(" ") else value
+                    if name == "event":
+                        event = value
+                    elif name == "data":
+                        data.append(value)
+                    elif name == "id":
+                        self.last_id = value
 
 
 def client(url, host, **headers):
@@ -178,6 +205,38 @@ async def probe(public, player, label, seen):
             seen.append(f"{label} {path}: {found}")
 
 
+async def state_or_none(public):
+    """The public state, or None while the app does not answer."""
+    try:
+        r = await public.get("/api/state", timeout=2)
+        return r.json() if r.status_code == 200 else None
+    except httpx.HTTPError:
+        return None
+
+
+async def watch_restart(public, players, start, minutes, rep):
+    """Wait until the app stops answering (somebody ended its process) and is back."""
+    rep.info(f"Running: END THE APP'S PROCESS NOW (waiting up to {minutes:g} min)")
+    end = time.monotonic() + 60 * minutes
+    while await state_or_none(public):
+        if time.monotonic() > end:
+            rep.check(False, f"nobody ended the app's process in {minutes:g} min")
+            return
+        await asyncio.sleep(0.2)
+    down = time.monotonic()
+    rep.info("the app is down ...")
+    while not (state := await state_or_none(public)):
+        if time.monotonic() > down + 120:
+            raise SystemExit("the app did not come back in 120 s; its game is still Running")
+        await asyncio.sleep(0.1)
+    took = time.monotonic() - down
+    rep.check(took <= RESTART_LIMIT_S, f"the app was back {took:.1f} s after its process ended (limit {RESTART_LIMIT_S} s)")
+    rep.check((state["state"], state["game_id"], state["start_us"]) == ("running", start["game_id"], start["start_us"]),
+              f"the same game {start['game_id']} runs on, with the same Start")
+    known = await asyncio.gather(*(p.http.get("/api/me") for p in players))
+    rep.check(all(r.status_code == 200 for r in known), f"all {len(players)} players are still known by their cookies")
+
+
 def score(answer, actual, top):
     return 0 if answer is None else max(0, top - top // 10 * abs(answer - actual))
 
@@ -195,8 +254,8 @@ async def play(args, token, number, rep):
                              f"with POST /api/admin/discard, then run this again")
         gid, pin = status["game_id"], status["pin"]
         print(f"\n=== test game {number}: game {gid}, {args.players} players, {args.seconds} s ===")
-        streams = {"live": [], "game": []}
-        recorders = [asyncio.create_task(record(public, f"/stream/{ch}", streams[ch])) for ch in streams]
+        streams = {ch: Recorder(public, f"/stream/{ch}") for ch in ("live", "game")}
+        recorders = [asyncio.create_task(r.run()) for r in streams.values()]
         players = [Player(args, f"g{gid}p{i:02d}") for i in range(args.players)]
         refused, seen = [], []            # (action, expected status, got); public leaks
         try:
@@ -220,6 +279,9 @@ async def play(args, token, number, rep):
             players.append(late)
             refused.append(("answer while Running", 409, (await players[1].answer(1, 5)).status_code))
             await probe(public, players[0], "Running", seen)
+            if args.restart_wait:
+                await watch_restart(public, players, start, args.restart_wait, rep)
+                await probe(public, players[0], "Running after the restart", seen)
             await asyncio.sleep(max(0, args.seconds - 1))
 
             stop = (await admin.post("/api/admin/stop")).json()
@@ -282,7 +344,10 @@ async def play(args, token, number, rep):
     if status["late_warning"]:
         rep.info(f"warning: {status['late_warning']}: {status['late_starts']}")
 
-    for channel, msgs in streams.items():
+    for channel, recorder in streams.items():
+        msgs = recorder.msgs
+        want = 2 if args.restart_wait else 1
+        rep.check(recorder.connects == want, f"/stream/{channel}: {recorder.connects} connection(s) (expected {want})")
         states = [(i, d.get("state")) for i, (event, d) in enumerate(msgs)
                   if event == "state" and d.get("game_id") == gid]
         i_run = next((i for i, s in states if s == "running"), None)
@@ -330,6 +395,8 @@ def main():
     parser.add_argument("--admin-url", help="admin calls (default: --url)")
     parser.add_argument("--admin-host", help="the name admin calls ask for")
     parser.add_argument("--public-dns", action="store_true", help="look the name up at a public DNS server")
+    parser.add_argument("--restart-wait", type=float, metavar="MINUTES",
+                        help="stay Running until the app's process was ended and is back")
     args = parser.parse_args()
     if urlsplit(args.admin_url or args.url).hostname not in ("127.0.0.1", "localhost"):
         parser.error("admin calls carry the token, so they go to this machine only: use --admin-url")
