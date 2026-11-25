@@ -208,7 +208,7 @@ async def probe(public, player, label, seen):
 async def state_or_none(public):
     """The public state, or None while the app does not answer."""
     try:
-        r = await public.get("/api/state", timeout=2)
+        r = await public.get("/api/state", timeout=1)
         return r.json() if r.status_code == 200 else None
     except httpx.HTTPError:
         return None
@@ -217,20 +217,21 @@ async def state_or_none(public):
 async def watch_restart(public, players, start, minutes, rep):
     """Wait until the app stops answering (somebody ended its process) and is back."""
     rep.info(f"Running: END THE APP'S PROCESS NOW (waiting up to {minutes:g} min)")
-    end = time.monotonic() + 60 * minutes
+    answered = time.monotonic()
+    end = answered + 60 * minutes
     while await state_or_none(public):
-        if time.monotonic() > end:
+        answered = time.monotonic()
+        if answered > end:
             rep.check(False, f"nobody ended the app's process in {minutes:g} min")
             return
         await asyncio.sleep(0.2)
-    down = time.monotonic()
     rep.info("the app is down ...")
     while not (state := await state_or_none(public)):
-        if time.monotonic() > down + 120:
+        if time.monotonic() > answered + 120:
             raise SystemExit("the app did not come back in 120 s; its game is still Running")
         await asyncio.sleep(0.1)
-    took = time.monotonic() - down
-    rep.check(took <= RESTART_LIMIT_S, f"the app was back {took:.1f} s after its process ended (limit {RESTART_LIMIT_S} s)")
+    took = time.monotonic() - answered
+    rep.check(took <= RESTART_LIMIT_S, f"the app was back {took:.1f} s after its last answer (limit {RESTART_LIMIT_S} s)")
     rep.check((state["state"], state["game_id"], state["start_us"]) == ("running", start["game_id"], start["start_us"]),
               f"the same game {start['game_id']} runs on, with the same Start")
     known = await asyncio.gather(*(p.http.get("/api/me") for p in players))
