@@ -6,6 +6,7 @@ state/
 *.db-wal
 *.db-shm
 __pycache__/
+.pytest_cache/
 .venv/
 venv/
 .claude/settings.local.json
