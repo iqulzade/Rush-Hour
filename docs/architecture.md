@@ -99,7 +99,7 @@ at the median and 6.0 s at most; the warning shows from Stop + 6 s (Stop + 1 s +
 
 | Component | Runs as | Listens on | Reachable from |
 |---|---|---|---|
-| cloudflared | Windows service | outbound only | Cloudflare |
+| cloudflared | Windows service `rush-tunnel` (LocalService, Manual) | outbound only; metrics 127.0.0.1:20250 | Cloudflare |
 | FastAPI app (uvicorn, 1 worker) | Windows service `rush-app` (WinSW, LocalService) | 127.0.0.1:8000 | cloudflared |
 | nats-server + JetStream | Windows service `nats-server` (LocalService) | 10.13.2.3:4222 | 10.13.2.4 and localhost |
 | SQLite (WAL) | file | – | the app |
@@ -162,7 +162,8 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
 
 ## Security
 
-- No inbound ports from the internet on either server; cloudflared connects outward.
+- No inbound ports from the internet on either server; cloudflared connects outward, and
+  only while somebody has started `rush-tunnel`: for tests, rehearsals and class.
 - Runtime data flows one way: only job-agent connects, to NATS on 10.13.2.3:4222.
 - Deploy SSH: from 10.13.2.3 to `deploy@10.13.2.4`, no sudo, passphrase-protected key
   held in the Windows ssh-agent of the developer's own account, never the app's.
@@ -179,7 +180,8 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
 - NATS users: `agent` may only publish to `jobs.>`; `app` may only read the `JOBS`
   stream; `admin` is for one-time setup. Each user has its own reply prefix
   (`_INBOX_<user>`), so none can read another's replies.
-- Admin page: own hostname behind Cloudflare Access (team emails) plus an app token.
+- Admin page: own hostname behind Cloudflare Access (team emails), which cloudflared checks
+  itself on every request (`deploy/tunnel.yml`), plus an app token.
 - Players: only nicknames and answers stored; deleted after the presentation.
 - Secrets: service environment variables and `~/rush/state/nats.env` (mode 600),
   never in the repo.

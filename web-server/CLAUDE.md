@@ -10,7 +10,7 @@ One FastAPI process owns the game. NATS, SQLite and cloudflared sit beside it.
 | nats-server + JetStream | Windows service `nats-server`, LocalService with its own ID | 10.13.2.3:4222 | 10.13.2.4 (job-agent) and localhost |
 | NATS monitoring | same | 127.0.0.1:8222 | localhost only |
 | SQLite (WAL mode) | file used by the app | – | the app only |
-| cloudflared | Windows service (`cloudflared service install`) | outbound only | Cloudflare |
+| cloudflared | Windows service `rush-tunnel`, LocalService with its own ID, **Manual** | outbound only; metrics 127.0.0.1:20250 | Cloudflare |
 
 One worker on purpose: a single process is the one authority for game state.
 
@@ -58,6 +58,7 @@ web-server/
   static/          index.html (Live + Game tabs), admin.html, js/, css/   (step 5)
   tools/           run_app.py (dev run), test_game.py (full test games),
                    check_stream.py (diagnosis: reads JOBS, see rule 7),
+                   check_online.py (the site as seen from the internet; no secrets),
                    public_dns.py (the online checks' public name lookup),
                    make_dev_secrets.py (the user runs it once)
   tests/
@@ -144,6 +145,9 @@ would show when they start).
   `C:\rush-app` and `C:\nats`; the registry keys, with the secrets, only the first two
   (`deploy/service-lock.ps1`; `tests/test_service_lock.py` tries the folder rules).
   Set an owner only before the rules: Windows then drops every OWNER RIGHTS entry.
+- `deploy/tunnel.ps1` (the user, as administrator; clicks in `docs/setup.md`) installs
+  `rush-tunnel` from `deploy/tunnel.yml`. It is Manual: start it only for tests,
+  rehearsals and class. Never touch the other project's service `Cloudflared`.
 - Cloudflare must never cache `/api` or `/stream`.
 
 ## SSE through Cloudflare
@@ -182,5 +186,7 @@ would show when they start).
   (the service: add `--public-host rush.baysarb.com --admin-host rush-admin.baysarb.com`)
 - Starts stored once and on schedule: `.venv\Scripts\python tools\check_stream.py starts FROM TO`;
   how late A and B were stamped: `.venv\Scripts\python tools\check_stream.py lateness [HOURS]`
+- The site through the internet (tunnel running, no game):
+  `.venv\Scripts\python tools\check_online.py`; `--local` tries it against the service.
 - Tests: `python -m pytest`
 - Restarting the Windows services needs the user (admin rights): ask, don't try.

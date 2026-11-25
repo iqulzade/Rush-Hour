@@ -4,6 +4,7 @@ routes exist only on the admin name. Local runs (no names set) behave as before.
 import socket
 
 import pytest
+from check_online import TRICKS
 from conftest import AUTH, TOKEN, ready
 from fastapi.testclient import TestClient
 
@@ -82,11 +83,7 @@ def test_admin_routes_do_not_exist_on_the_public_name(service):
     assert ask(service, "/api/admin/status", PUBLIC, headers=AUTH).json() == missing.json()
 
 
-@pytest.mark.parametrize("path", [
-    "/%61pi/admin/status", "/api/%61dmin/status", "/api/admin%2Fstatus", "//api/admin/status",
-    "/api//admin/status", "/api/./admin/status", "/api/x/../admin/status", "/api/admin/status/",
-    "/API/ADMIN/STATUS", "/api/admin;x=1/status", "/api/admin/status;x", "/api\\admin\\status",
-    "/api/admin", "/api/admin/", "/stream/../api/admin/status"])
+@pytest.mark.parametrize("path", TRICKS)
 def test_odd_urls_do_not_reach_admin_routes_on_the_public_name(service, path):
     r = ask(service, path, PUBLIC, headers=AUTH, follow_redirects=False)
     assert r.status_code in (404, 307) and "pin" not in r.text

@@ -1,0 +1,303 @@
+"""Check the running site through the internet, as a phone outside sees it (PASS/FAIL lines).
+
+    web-server\\.venv\\Scripts\\python web-server\\tools\\check_online.py [--seconds 150]
+    web-server\\.venv\\Scripts\\python web-server\\tools\\check_online.py --local [--seconds 40]
+
+Needs the services rush-app and rush-tunnel running, and no game running. It reads no secret,
+logs in nowhere and changes nothing. --local skips Cloudflare and asks the service on
+127.0.0.1:8000 (to try this tool; HTTPS, caching and Access are not checked then).
+
+  1. HTTPS with a valid certificate, HSTS, no-store; plain http is not answered
+  2. nothing is cached by Cloudflare
+  3. paths that must not exist and names that are not ours are refused
+  4. every admin route (taken from the app) and odd spellings of it: refused on the public name
+  5. the admin name: every path asks for the Access login, also with a forged login, and no
+     odd spelling gets past it
+  6. both streams stay open --seconds (Cloudflare cuts a response that is silent for 125 s),
+     with their pings; the live stream resumes after a break with its last id
+Exit code 0 means every check passed.
+"""
+
+import argparse
+import asyncio
+import http.client
+import json
+import ssl
+import sys
+import tempfile
+import time
+from collections import namedtuple
+from pathlib import Path
+from statistics import median
+from urllib.parse import urlsplit
+
+import httpx
+
+WEB = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(WEB), str(WEB / "tools")]
+from public_dns import use_public_dns                              # noqa: E402
+
+TLS = ssl.create_default_context()
+REFUSED = (400, 403, 404, 405, 421)     # never 200 (answered), 401 or 429 (an admin route was reached)
+UNCACHED = (None, "DYNAMIC", "BYPASS")       # cf-cache-status of a response Cloudflare did not cache
+PING_S, SILENCE_S = 15, 25                   # FastAPI pings an idle stream every 15 s
+BREAK_S = 8                                  # several A and B starts happen meanwhile
+
+# Other spellings of /api/admin/status. The app goes by the decoded path (tests/test_service.py).
+TRICKS = ("/%61pi/admin/status", "/api/%61dmin/status", "/api/admin%2Fstatus", "//api/admin/status",
+          "/api//admin/status", "/api/./admin/status", "/api/x/../admin/status", "/api/admin/status/",
+          "/API/ADMIN/STATUS", "/api/admin;x=1/status", "/api/admin/status;x", "/api\\admin\\status",
+          "/api/admin", "/api/admin/", "/stream/../api/admin/status")
+NOT_THERE = ("/docs", "/redoc", "/openapi.json", "/.env", "/.git/config", "/secrets/dev.env",
+             "/data/rush.db", "/app/config.py", "/api/nothing", "/metrics", "/ready")
+
+Answer = namedtuple("Answer", "status headers body")       # headers: lower-case name -> value
+
+
+class Report:
+    def __init__(self):
+        self.failures = 0
+
+    def check(self, ok, text):
+        print(("PASS  " if ok else "FAIL  ") + text)
+        if not ok:
+            self.failures += 1
+
+    @staticmethod
+    def info(text):
+        print("      " + text)
+
+
+class Site:
+    """Where the requests go: to Cloudflare, or with --local straight to the service."""
+
+    def __init__(self, args):
+        self.public, self.admin, self.local = args.public_host, args.admin_host, args.local
+
+    def ask(self, host, path, method="GET", headers=None, scheme="https", connect=None):
+        """One request with the path exactly as given; redirects are not followed."""
+        if self.local:
+            connection = http.client.HTTPConnection("127.0.0.1", 8000, timeout=20)
+        elif scheme == "https":
+            connection = http.client.HTTPSConnection(connect or host, timeout=20, context=TLS)
+        else:
+            connection = http.client.HTTPConnection(connect or host, timeout=20)
+        try:
+            connection.request(method, path, headers={"Host": host, **(headers or {})})
+            r = connection.getresponse()
+            return Answer(r.status, {k.lower(): v for k, v in r.getheaders()},
+                          r.read(4096).decode("utf-8", "replace"))
+        finally:
+            connection.close()
+
+    def stream_client(self):
+        url = "http://127.0.0.1:8000" if self.local else f"https://{self.public}"
+        return httpx.AsyncClient(base_url=url, headers={"Host": self.public}, verify=TLS,
+                                 timeout=httpx.Timeout(20, read=60))
+
+
+def admin_routes():
+    """(method, path) of every admin route, taken from the app itself (made-up settings)."""
+    from app.config import Settings
+    from app.main import create_app
+    with tempfile.TemporaryDirectory() as folder:
+        app = create_app(Settings(nats_password="-", admin_token="-", cookie_key=b"-",
+                                  db_path=Path(folder) / "x.db"), background=False)
+        found = sorted((method, r.path) for r in app.routes if r.path.startswith("/api/admin")
+                       for method in r.methods)
+        app.state.db.close()
+    return found
+
+
+def is_refused(answer):
+    return answer.status in REFUSED
+
+
+def from_app(answer):
+    """Did the app answer? Both headers are on every answer of its own (security.SecurityHeaders)."""
+    return answer.headers.get("referrer-policy") == "no-referrer" and answer.headers.get("x-frame-options") == "DENY"
+
+
+def asks_for_login(answer):
+    """Cloudflare Access's login page, or cloudflared's refusal (403): never the app."""
+    if answer.status == 302:
+        return (urlsplit(answer.headers.get("location", "")).hostname or "").endswith(".cloudflareaccess.com")
+    return answer.status == 403 and not from_app(answer)
+
+
+def is_uncached(answer):
+    return answer.headers.get("cf-cache-status") in UNCACHED and "age" not in answer.headers
+
+
+# ---- the checks ----------------------------------------------------------------------------
+
+def check_https(site, report):
+    a = site.ask(site.public, "/api/state")
+    ok = a.status == 200 and json.loads(a.body or "{}").get("type") == "state"
+    report.check(ok, f"https://{site.public}/api/state answers (code {a.status})")
+    for header, want in (("strict-transport-security", "max-age=86400"), ("cache-control", "no-store"),
+                         ("x-content-type-options", "nosniff"), ("x-frame-options", "DENY")):
+        report.check(a.headers.get(header) == want, f"{header}: {a.headers.get(header)}")
+    if site.local:
+        return
+    report.check("cf-ray" in a.headers, "it comes through Cloudflare")
+    plain = site.ask(site.public, "/api/state", scheme="http")
+    to_https = plain.status in (301, 308) and plain.headers.get("location", "").startswith(f"https://{site.public}/")
+    report.check(to_https, f"plain http is sent on to https (code {plain.status})")
+
+
+def check_caching(site, report):
+    if site.local:
+        return
+    for path in ("/api/state", "/api/health", "/api/state?x=1.css", "/api/nothing"):
+        answers = [site.ask(site.public, path) for _ in range(2)]
+        report.check(all(map(is_uncached, answers)),
+                     f"{path} is not cached (cf-cache-status {answers[-1].headers.get('cf-cache-status')})")
+
+
+def check_refusals(site, report):
+    bad = [(p, a.status) for p in NOT_THERE for a in [site.ask(site.public, p)] if not is_refused(a)]
+    report.check(not bad, f"{len(NOT_THERE)} paths that must not exist are refused {bad or ''}".rstrip())
+    names = (f"x.{site.public}", "rush.example.com", "127.0.0.1", "10.13.2.3", "localhost")
+    bad = [(n, a.status) for n in names for a in [site.ask(n, "/api/state", connect=site.public)]
+           if a.status == 200 or '"state"' in a.body]
+    report.check(not bad, f"{len(names)} names that are not ours are refused {bad or ''}".rstrip())
+
+
+def check_admin_on_public(site, report):
+    routes = admin_routes()
+    bad = [(m, p, a.status) for m, p in routes for a in [site.ask(site.public, p, m)] if not is_refused(a)]
+    report.check(len(routes) >= 6 and not bad,
+                 f"{len(routes)} admin routes are refused on {site.public} {bad or ''}".rstrip())
+    bad = []
+    for path in TRICKS:
+        a = site.ask(site.public, path)
+        if a.status in (301, 307, 308):                    # sent on to a plain spelling: ask that
+            to = urlsplit(a.headers.get("location", ""))
+            if to.hostname in (None, site.public):
+                a = site.ask(site.public, to.path)
+        if not is_refused(a):
+            bad.append((path, a.status))
+    report.check(not bad, f"{len(TRICKS)} odd spellings are refused on {site.public} {bad or ''}".rstrip())
+
+
+def check_admin_name(site, report):
+    if site.local:
+        a = site.ask(site.admin, "/api/admin/status")
+        report.check(a.status == 401, f"{site.admin} asks for the token (code {a.status}; no Access with --local)")
+        return
+    token = "eyJhbGciOiJSUzI1NiJ9.eyJhdWQiOlsieCJdfQ.eA"
+    forged = ({}, {"Cf-Access-Jwt-Assertion": token}, {"Cookie": f"CF_Authorization={token}"},
+              {"Cf-Access-Authenticated-User-Email": "someone@example.com"})
+    asked, bad = 0, []
+    for method, path in [("GET", "/"), ("GET", "/api/state"), ("GET", "/stream/live"), *admin_routes()]:
+        for headers in forged:
+            a = site.ask(site.admin, path, method, headers)
+            asked += 1
+            if not asks_for_login(a):
+                bad.append((method, path, sorted(headers), a.status))
+    report.check(not bad, f"{site.admin}: {asked} requests, also with forged logins, all asked to log in {bad or ''}".rstrip())
+    bad = [(p, a.status) for p in (*TRICKS, "/cdn-cgi/../api/admin/status")
+           for a in [site.ask(site.admin, p)] if from_app(a)]
+    report.check(not bad, f"{site.admin}: no odd spelling gets past the login {bad or ''}".rstrip())
+    a = site.ask(site.admin, "/api/admin/status")
+    report.info(f"login page: {urlsplit(a.headers.get('location', '')).hostname} (code {a.status})")
+
+
+class Stream:
+    """One SSE connection: its events (id, event, data), pings, silences and delays."""
+
+    def __init__(self):
+        self.events, self.pings, self.delays_ms, self.headers = [], 0, [], {}
+        self.status, self.longest, self.open_s, self.error = 0, 0.0, 0.0, ""
+
+    async def read(self, client, path, seconds, last_id=None, stop=lambda s: False):
+        """Read until `seconds` are over, stop(self) says so, or the server ends the stream."""
+        began = last = time.monotonic()
+        headers = {"Last-Event-ID": last_id} if last_id else {}
+        fields = {}
+        try:
+            async with asyncio.timeout(seconds):
+                async with client.stream("GET", path, headers=headers) as r:
+                    self.headers, self.status = {k.lower(): v for k, v in r.headers.items()}, r.status_code
+                    async for line in r.aiter_lines():
+                        now = time.monotonic()
+                        self.longest, last = max(self.longest, now - last), now
+                        if line.startswith(":"):
+                            self.pings += 1
+                        elif line:
+                            name, _, value = line.partition(":")
+                            fields[name] = value.removeprefix(" ")
+                        elif fields:
+                            data = json.loads(fields.get("data", "{}"))
+                            self.delays_ms.append(time.time() * 1000 - data.get("server_time_us", 0) / 1000)
+                            self.events.append((fields.get("id"), fields.get("event"), data))
+                            fields = {}
+                            if stop(self):
+                                break
+        except TimeoutError:
+            pass
+        except httpx.HTTPError as err:                     # the connection broke
+            self.error = f" ({type(err).__name__})"
+        end = time.monotonic()
+        self.open_s, self.longest = end - began, max(self.longest, end - last)
+        return self
+
+
+def numbers(events):
+    return [int(i.rpartition("-")[2]) for i, _, _ in events if i]
+
+
+async def check_streams(site, report, seconds):
+    live, game = Stream(), Stream()
+    report.info(f"both streams stay open for {seconds} s ...")
+    async with site.stream_client() as client:
+        await asyncio.gather(live.read(client, "/stream/live", seconds), game.read(client, "/stream/game", seconds))
+        for name, s in (("live", live), ("game", game)):
+            report.check(s.open_s >= seconds - 1, f"/stream/{name} stayed open {s.open_s:.0f} s ({len(s.events)} messages, {s.pings} pings){s.error}")
+            report.check(s.longest < SILENCE_S, f"/stream/{name}: longest silence {s.longest:.1f} s (a ping is due every {PING_S} s)")
+            answer = Answer(s.status, s.headers, "")
+            report.check(s.headers.get("content-type", "").startswith("text/event-stream") and is_uncached(answer)
+                         and "content-encoding" not in s.headers, f"/stream/{name}: an event stream, not cached, not compressed")
+        ids = numbers(live.events)
+        report.check(len(ids) > 3 and ids == sorted(set(ids)), f"/stream/live: {len(ids)} ids, each once, in order")
+        new = live.delays_ms[1:]
+        if new:
+            report.info(f"delay from the server to here: median {median(new):.0f} ms, at most {max(new):.0f} ms")
+
+        if not ids:
+            return
+        last_id = live.events[-1][0]
+        await asyncio.sleep(BREAK_S)
+        again = await Stream().read(client, "/stream/live", 20, last_id, stop=lambda s: len(s.events) >= 5)
+        got = numbers(again.events)
+        report.check(bool(got) and again.events[0][1] != "snapshot" and got == sorted(set(got))
+                     and got[0] > numbers(live.events)[-1],
+                     f"after a break the live stream resumes behind id {last_id} (first {got[0] if got else None}), without a snapshot")
+        report.check(bool(again.delays_ms) and again.delays_ms[0] > 250 * BREAK_S,
+                     f"the messages of the break came too (the first is older than {BREAK_S / 4:g} s)")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--public-host", default="rush.baysarb.com")
+    parser.add_argument("--admin-host", default="rush-admin.baysarb.com")
+    parser.add_argument("--seconds", type=int, default=150)
+    parser.add_argument("--local", action="store_true")
+    args = parser.parse_args()
+    site, report = Site(args), Report()
+    if not args.local:
+        for name, address in use_public_dns(args.public_host, args.admin_host).items():
+            report.info(f"{name} is {address} in public DNS")
+    state = json.loads(site.ask(site.public, "/api/state").body or "{}").get("state")
+    if state not in ("lobby", "revealed", "discarded"):
+        sys.exit(f"the game is {state}: this check needs A, B and C in the live stream")
+    for check in (check_https, check_caching, check_refusals, check_admin_on_public, check_admin_name):
+        check(site, report)
+    asyncio.run(check_streams(site, report, args.seconds))
+    print("All checks passed." if not report.failures else f"{report.failures} check(s) FAILED.")
+    return 1 if report.failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
