@@ -32,6 +32,10 @@ install -m 755 -o root -g root "$HERE/rush-status" /usr/local/bin/rush-status
 
 # 5. chrony: this server is the clock source for the web server
 grep -q "^allow $WEB_SERVER" /etc/chrony/chrony.conf || echo "allow $WEB_SERVER" >> /etc/chrony/chrony.conf
+# If its own source is lost it keeps serving: clients refuse a server that was not set for 24 h
+# (RFC 1305, test 6), and distance 0.08 is reached within 22 h. Not before the first sync after
+# a start (activate), so a clock that was never set is not served.
+grep -q "^local " /etc/chrony/chrony.conf || echo "local stratum 10 distance 0.08 activate 0.5" >> /etc/chrony/chrony.conf
 systemctl restart chrony
 
 # 6. Firewall: SSH and NTP only from the web server (check you keep your own access!)
