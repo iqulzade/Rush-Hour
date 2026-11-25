@@ -224,14 +224,16 @@ def test_the_journal_filter_keeps_every_real_start_and_drops_the_rest():
 
 
 class FakeJournal:
-    """Journal files shared by several readers, each with its own positions. rotate()
-    starts a new file, as journald does."""
+    """Journal files shared by several readers, each with its own place. rotate() starts a
+    new file, as journald does. As in systemd, one numbering runs over all files."""
 
     def __init__(self):
-        self.files = [[]]
+        self.files, self.number = [[]], 0
 
-    def append(self, *entries):
-        self.files[-1].extend(entries)
+    def append(self, *entries, file=-1):
+        for entry in entries:
+            self.number += 1
+            self.files[file].append((self.number, entry))
 
     def rotate(self):
         self.files.append([])
@@ -243,15 +245,16 @@ class FakeJournal:
 class FakeReader:
     """A reader whose wait() only sleeps: journald's change signal never comes, so new
     entries are found only by looking. As in systemd, process() does nothing until
-    fileno() or wait() has set up the change watch, and a file that is new since then is
-    read only after a process() that has a watch."""
+    fileno() or wait() has set up the change watch, a file that is new since then is
+    read only after a process() that has a watch, and what is numbered below the place
+    already reached is never read."""
 
     def __init__(self, journal):
         self.journal, self.watching, self.processed = journal, False, 0
-        self.pos = [0] * len(journal.files)     # a position in each file it knows
+        self.known, self.place = len(journal.files), 0      # files it knows, number it has reached
 
     def seek_tail(self):
-        self.pos = [len(self.journal.files[i]) for i in range(len(self.pos))]
+        self.place = self.journal.number
 
     def get_previous(self):
         return {}
@@ -268,14 +271,14 @@ class FakeReader:
     def process(self):
         self.processed += 1
         if self.watching:
-            self.pos += [0] * (len(self.journal.files) - len(self.pos))
+            self.known = len(self.journal.files)
 
     def get_next(self):
-        for i, pos in enumerate(self.pos):
-            if pos < len(self.journal.files[i]):
-                self.pos[i] += 1
-                return self.journal.files[i][pos]
-        return {}
+        later = [e for f in self.journal.files[:self.known] for e in f if e[0] > self.place]
+        if not later:
+            return {}
+        self.place, entry = min(later, key=lambda numbered: numbered[0])
+        return entry
 
 
 class FakeStream:
@@ -340,6 +343,58 @@ def test_follow_keeps_reading_after_a_journal_rotation(tmp_path):
 
     asyncio.run(scenario())
     assert [subject for subject, _ in js.sent] == ["jobs.start.game.a"] * len(game)
+
+
+@pytest.mark.parametrize("before, cron_lines", [(3, 1), (3, 3), (0, 1)])
+def test_a_rotation_while_nats_is_down_loses_no_start(tmp_path, before, cron_lines):
+    """25 Nov: NATS was out of reach for 32 h and journald rotated deploy's file meanwhile, not
+    the system file. Afterwards follow() read the files it knew to their end, so it had reached
+    the system file's last cron line when it found deploy's new file, and the 20,409 starts
+    numbered below that were skipped."""
+    class Stream(FakeStream):
+        def __init__(self):
+            super().__init__()
+            self.up, self.ids = True, []
+
+        async def publish(self, subject, payload=b"", timeout=None, stream=None, headers=None):
+            if not self.up:
+                raise TimeoutError
+            self.ids.append(headers["Nats-Msg-Id"])
+            return await super().publish(subject, payload, timeout, stream, headers)
+
+    t0 = 1_795_000_000 * US
+    journal, js = FakeJournal(), Stream()
+    journal.rotate()                                 # files[0]: system, files[1]: deploy's
+    agent = ja.Agent(js, journal.reader(), tmp_path / "cursor", "ubuntu-server", UID,
+                     open_watch=journal.reader)
+    due = []
+
+    def log(entry, file=-1):
+        due.append(entry["__CURSOR"])
+        journal.append(entry, file=file)
+
+    async def script():
+        log(game_start("a", t0))
+        await until_sent(js, 1)
+        js.up = False                                # the link is down
+        log(game_start("b", t0 + 2 * US))
+        await asyncio.sleep(0.2)                     # follow() now waits in publish()
+        assert len(js.sent) == 1
+        for i in range(1, 9):
+            if i == 1 + before:
+                journal.rotate()                     # deploy's file is full: that file only
+            log(game_start("a", t0 + (2 + 2 * i) * US))
+            if before < i <= before + cron_lines:
+                log(cron_start(t0 + (3 + 2 * i) * US), file=0)
+        js.up = True                                 # the link is back; the next try is within 1 s
+        await until_sent(js, len(due))
+        await asyncio.sleep(0.2)
+
+    try:
+        follow_while(agent, script)
+    finally:
+        assert js.ids == due                         # each start once, in the order it was logged
+    assert agent.watermark_us == t0 + 18 * US - 500
 
 
 # ---- the watermark: the time (ts_us) of the newest A, B or C start sent, never the clock ---
@@ -510,7 +565,7 @@ def test_a_reader_that_stalls_ends_in_a_warning_not_in_counts(tmp_path, settings
         await until_sent(js, 1)
         journal.rotate()                             # deploy's file only
         journal.append(game_start("b", stop - 2 * US), game_start("a", stop + 2 * US))
-        journal.files[0].append(cron_start(stop + 5 * US))
+        journal.append(cron_start(stop + 5 * US), file=0)
         await until_sent(js, 2)
         await asyncio.sleep(0.2)
         assert [s for s, _ in js.sent] == ["jobs.start.game.a", "jobs.start.project.health-check"]

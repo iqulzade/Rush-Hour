@@ -275,6 +275,15 @@ class Agent:
         save_cursor(self.cursor_file, s.cursor)
         return True
 
+    def next_entry(self):
+        """The journal's next entry, or an empty one. process() comes first, each time: the
+        reader goes by one numbering over all files it knows and skips what lies below its
+        place in a file it learns of later. journald rotates one file at a time, so after a
+        wait for NATS, reading on without looking passes deploy's new file with the system
+        file's cron lines. On 25 Nov that lost 20,409 A, B and C starts."""
+        self.reader.process()
+        return self.reader.get_next()
+
     async def follow(self):
         """Send every start within about LOOK_S of its journal stamp, cheaply.
 
@@ -285,10 +294,10 @@ class Agent:
         signal also wakes it) and wakes this coroutine only when it finds a new entry.
         Waking the event loop for every look cost about 3 % CPU here; this way it wakes
         two or three times a second. This coroutine reads every new entry with its own
-        reader (process() first, so a new journal file after a rotation is noticed;
-        then get_next() until empty) and awaits each start's ack. The two readers are
-        never shared between threads, and no journal call on the event loop waits. The
-        flag is cleared before each pass, so a change during a send starts another.
+        reader (next_entry() until it is empty) and awaits each start's ack. The two
+        readers are never shared between threads, and no journal call on the event loop
+        waits. The flag is cleared before each pass, so a change during a send starts
+        another.
 
         The watermark moves only when an A, B or C start is sent: they lie at most 4 s
         apart, in deploy's journal file. Other entries do not count, because journald
@@ -323,8 +332,7 @@ class Agent:
         try:
             while not self.stopping.is_set():
                 changed.clear()
-                self.reader.process()
-                entry = self.reader.get_next()
+                entry = self.next_entry()
                 while entry:
                     s, problem = match(entry, self.uid)
                     if problem and problem not in self.problems:
@@ -339,7 +347,7 @@ class Agent:
                             self.watermark_us = max(self.watermark_us, s.ts_us)
                     if self.stopping.is_set():
                         return
-                    entry = self.reader.get_next()
+                    entry = self.next_entry()
                 if not caught_up:
                     caught_up = True
                     log.info("caught up: sent %d game and %d project starts, %d duplicates",
