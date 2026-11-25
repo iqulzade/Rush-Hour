@@ -6,8 +6,8 @@ One FastAPI process owns the game. NATS, SQLite and cloudflared sit beside it.
 
 | Component | Runs as | Listens on | Reachable from |
 |---|---|---|---|
-| FastAPI app (uvicorn, **1 worker**) | Windows service (WinSW), service account `svc-rushhour` | 127.0.0.1:8000 | cloudflared only |
-| nats-server + JetStream | Windows service | 10.13.2.3:4222 | 10.13.2.4 (job-agent) and localhost |
+| FastAPI app (uvicorn, **1 worker**) | Windows service `rush-app` (WinSW), LocalService with its own ID | 127.0.0.1:8000 | cloudflared only |
+| nats-server + JetStream | Windows service `nats-server`, LocalService with its own ID | 10.13.2.3:4222 | 10.13.2.4 (job-agent) and localhost |
 | NATS monitoring | same | 127.0.0.1:8222 | localhost only |
 | SQLite (WAL mode) | file used by the app | – | the app only |
 | cloudflared | Windows service (`cloudflared service install`) | outbound only | Cloudflare |
@@ -138,6 +138,12 @@ would show when they start).
   from this machine), and a taken port is refused before the app can take events.
 - The service has its own durable consumer and database, so a local run on another port
   works next to it.
+- `deploy/web.ps1` (the user, as administrator) puts the committed state into
+  `C:\rush-app` and installs or updates the service; it refuses with uncommitted changes
+  or a running game. Only SYSTEM, Administrators and the service's own ID can open
+  `C:\rush-app` and `C:\nats`; the registry keys, with the secrets, only the first two
+  (`deploy/service-lock.ps1`; `tests/test_service_lock.py` tries the folder rules).
+  Set an owner only before the rules: Windows then drops every OWNER RIGHTS entry.
 - Cloudflare must never cache `/api` or `/stream`.
 
 ## SSE through Cloudflare
@@ -162,16 +168,18 @@ would show when they start).
   127.0.0.1, so no inbound rule.
 - Paths in code: use `pathlib`, never hard-coded backslashes.
 - Secrets (NATS app password, admin token, cookie key) come from environment
-  variables: on the service in step 4b; for local runs `tools/run_app.py`,
+  variables: the service's are in its locked registry key, copied there from `dev.env`
+  by `deploy/web.ps1`; for local runs `tools/run_app.py`,
   `tools/test_game.py` and `tools/check_stream.py` load `secrets/dev.env`, which the user
   creates with `tools/make_dev_secrets.py`. Claude never opens, prints or commits that
   file; new diagnostic scripts follow rule 7 of the root CLAUDE.md.
 
 ## Commands
 
-- Dev run: `.venv\Scripts\python tools\run_app.py` (127.0.0.1:8000, one worker; `--port 8001`
-  next to the service).
+- Dev run: `.venv\Scripts\python tools\run_app.py --port 8001` (127.0.0.1, one worker; the
+  service has port 8000).
 - Test games against the running app: `.venv\Scripts\python tools\test_game.py --games 3`
+  (the service: add `--public-host rush.baysarb.com --admin-host rush-admin.baysarb.com`)
 - Starts stored once and on schedule: `.venv\Scripts\python tools\check_stream.py starts FROM TO`;
   how late A and B were stamped: `.venv\Scripts\python tools\check_stream.py lateness [HOURS]`
 - Tests: `python -m pytest`

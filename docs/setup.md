@@ -59,10 +59,8 @@ ls -l ~/rush/state/nats.env   # must show -rw-------
 - Firewall: the Windows firewall stays off (this server is also the domain controller).
   On OPNsense, a floating rule blocks TCP 4222 to 10.13.2.3 (direction any, quick), so
   only 10.13.2.4, on the same switch, can reach NATS.
-- Service account `svc-rushhour` for the app (not your own account).
-- Install Python 3.12 (`pymanager install 3.12`; here `py` is the old launcher), Git,
-  nats-server and cloudflared; Claude will write the service configs, you install them
-  as services (admin rights). Python packages for the tools:
+- Install Python 3.12 (`pymanager install 3.12`; here `py` is the old launcher), Git and
+  nats-server. Python packages for the tools:
   `python -m venv web-server\.venv`, then
   `web-server\.venv\Scripts\python -m pip install -r web-server\requirements.txt`.
 - NATS: put `nats-server.exe` in `C:\nats\`. In a PowerShell opened as administrator,
@@ -75,6 +73,12 @@ ls -l ~/rush/state/nats.env   # must show -rw-------
   `app` password, checks it by logging in to NATS, and writes
   `web-server\secrets\dev.env` with a new admin token and cookie key. Git ignores the
   file, and Claude never opens it.
+- The app as the Windows service `rush-app` (build step 4b), in a PowerShell opened as
+  administrator, from the repo root: `powershell -File deploy\web.ps1`. It needs
+  `dev.env`, a clean git tree and no running game, downloads Python, the packages and
+  WinSW into `C:\rush-app` (all but Python checked by SHA-256), and must end with "All
+  checks passed." Run it again for every update. `install-nats.ps1` locks NATS down the
+  same way; for the NATS installed before 25 Nov, `deploy\lock-nats.ps1` did it.
 
 ## 4. Start Claude Code
 

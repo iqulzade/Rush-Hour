@@ -52,6 +52,10 @@ has linger enabled (user units run without a login).
 - Saves the last cursor to `~/rush/state/cursor` after each acknowledged publish and
   resumes from it on start; with no cursor it starts from local midnight. The journal
   is the buffer. On SIGTERM it finishes the send in progress, so a stop sends nothing twice.
+- Looks for new journal files before every read (`next_entry()`): a reader goes by one
+  numbering over all files it knows and skips what lies below its place in a file it
+  learns of later. Without it, an outage of NATS with a rotation of deploy's file in it
+  lost starts (24 and 25 Nov: 32.7 h, 20,409 A, B and C starts).
 - Every second publishes `jobs.heartbeat` with the watermark and the number of duplicates
   the stream reported since the agent started. The watermark is the `ts_us` of the newest
   A, B or C start sent, never the clock, so it stands still when reading stops and the

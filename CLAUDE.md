@@ -48,6 +48,8 @@ cron-server/              runs on 10.13.2.4 (Linux)         -> see cron-server/C
   setup-root.sh           one-time setup, run BY A HUMAN as root, never by Claude
   rush-status             read-only status script, installed root-owned by setup
 deploy/cron.ps1           copies cron-server/ to 10.13.2.4 and runs install.sh
+deploy/*.ps1 (the rest)   run BY A HUMAN as administrator on 10.13.2.3: time-sync.ps1,
+                          lock-nats.ps1, web.ps1 (the app as the service rush-app)
 shared/                   game_model.py (the game's Q1, Q2) and team5_model.py (the
                           report's model of the 17 jobs), used by the web app
 ```

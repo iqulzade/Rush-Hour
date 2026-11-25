@@ -100,8 +100,8 @@ at the median and 6.0 s at most; the warning shows from Stop + 6 s (Stop + 1 s +
 | Component | Runs as | Listens on | Reachable from |
 |---|---|---|---|
 | cloudflared | Windows service | outbound only | Cloudflare |
-| FastAPI app (uvicorn, 1 worker) | Windows service (WinSW), account `svc-rushhour` | 127.0.0.1:8000 | cloudflared |
-| nats-server + JetStream | Windows service (LocalService) | 10.13.2.3:4222 | 10.13.2.4 and localhost |
+| FastAPI app (uvicorn, 1 worker) | Windows service `rush-app` (WinSW, LocalService) | 127.0.0.1:8000 | cloudflared |
+| nats-server + JetStream | Windows service `nats-server` (LocalService) | 10.13.2.3:4222 | 10.13.2.4 and localhost |
 | SQLite (WAL) | file | – | the app |
 | NATS monitoring | – | 127.0.0.1:8222 | localhost |
 
@@ -171,7 +171,11 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
   switch) can reach NATS; the Windows firewall on 10.13.2.3 is off. 10.13.2.4 allows SSH
   and NTP only from 10.13.2.3 (plus your own admin access).
 - 10.13.2.3 is also the domain controller of baysarb.com (BYSRB-DC01), so our services
-  run with the fewest rights possible: nats-server as LocalService, never LocalSystem.
+  run with the fewest rights possible: as LocalService (no password, no identity on the
+  network) with the service's own ID and one right instead of LocalService's, never
+  LocalSystem. Only that ID, SYSTEM and Administrators can open a service's folder, and
+  only SYSTEM and Administrators its registry key, where its secrets are
+  (`deploy/service-lock.ps1`).
 - NATS users: `agent` may only publish to `jobs.>`; `app` may only read the `JOBS`
   stream; `admin` is for one-time setup. Each user has its own reply prefix
   (`_INBOX_<user>`), so none can read another's replies.
