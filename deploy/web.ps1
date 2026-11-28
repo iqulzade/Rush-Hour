@@ -113,9 +113,11 @@ if (-not $service) {
     $cred = New-Object System.Management.Automation.PSCredential('NT AUTHORITY\LocalService', (New-Object System.Security.SecureString))
     New-Service -Name $name -DisplayName 'Rush Hour app' -Description 'Rush Hour game and graphs on 127.0.0.1:8000 (deploy\web.ps1)' -BinaryPathName "`"$exe`"" -StartupType Automatic -DependsOn 'nats-server' -Credential $cred | Out-Null
     Invoke-Checked 'sc config' { sc.exe config $name start= delayed-auto }
-    Invoke-Checked 'sc failure' { sc.exe failure $name reset= 3600 actions= restart/5000/restart/5000/restart/30000 }
-    Invoke-Checked 'sc failureflag' { sc.exe failureflag $name 1 }
 }
+# After a crash Windows starts the app again in 1 s, the second time too, then in 30 s; the count
+# starts over after an hour without one. Set on every run, so that a change here reaches the service.
+Invoke-Checked 'sc failure' { sc.exe failure $name reset= 3600 actions= restart/1000/restart/1000/restart/30000 }
+Invoke-Checked 'sc failureflag' { sc.exe failureflag $name 1 }
 Set-OwnIdentity $name
 Lock-ServiceKey $name            # before the secrets go in
 

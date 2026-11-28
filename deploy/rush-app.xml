@@ -11,7 +11,9 @@
   <env name="PYTHONDONTWRITEBYTECODE" value="1"/>
   <env name="PYTHONNOUSERSITE" value="1"/>
   <stoptimeout>15 sec</stoptimeout>
-  <onfailure action="restart" delay="5 sec"/>
+  <!-- WinSW applies this only in its own "install", which web.ps1 does not use: Windows restarts
+       the app by the rule web.ps1 sets with sc.exe failure (1 s, 1 s, then 30 s). -->
+  <onfailure action="restart" delay="1 sec"/>
   <logpath>%BASE%\logs</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>2048</sizeThreshold>

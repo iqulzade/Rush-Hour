@@ -108,8 +108,9 @@ if (-not $FilesOnly) {
         # LocalService has no password; Windows expects an empty one.
         $cred = New-Object System.Management.Automation.PSCredential('NT AUTHORITY\LocalService', (New-Object System.Security.SecureString))
         New-Service -Name $name -DisplayName 'Rush Hour tunnel' -Description 'Cloudflare Tunnel of the Rush Hour game (deploy\tunnel.ps1). Manual: while it runs, the site is online.' -BinaryPathName "`"$exe`" --config `"$config`" tunnel run" -StartupType Manual -Credential $cred | Out-Null
-        Invoke-Checked 'sc failure' { sc.exe failure $name reset= 3600 actions= restart/5000/restart/5000/restart/30000 }
     }
+    # As for the app (web.ps1): after a crash start again in 1 s, 1 s, then 30 s. Set on every run.
+    Invoke-Checked 'sc failure' { sc.exe failure $name reset= 3600 actions= restart/1000/restart/1000/restart/30000 }
     Set-OwnIdentity $name
     Lock-ServiceKey $name
 }
