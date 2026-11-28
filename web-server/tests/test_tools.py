@@ -5,6 +5,7 @@ import asyncio
 import itertools
 import math
 import socket
+import ssl
 import struct
 import sys
 from fractions import Fraction
@@ -248,6 +249,111 @@ def test_the_recorder_waits_longer_after_each_failed_try():
     assert waits[:4] == [0, 1, 0, 0]                         # longer after each failure, from 0 once in
     assert recorder.connects >= 2 and len(recorder.connected_at) == recorder.connects
     assert len(recorder.at_us) == len(recorder.msgs) and recorder.msgs[0] == ("state", {"n": 1})
+
+
+def record(answer, until):
+    """Run a Recorder of /stream/live on fake answers until until(recorder) holds (4 s at most)."""
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="http://rush.test") as client:
+            recorder = tool.Recorder(client, "/stream/live", wait=lambda attempt: 0.01)
+            task = asyncio.create_task(recorder.run())
+            for _ in range(200):
+                await asyncio.sleep(0.02)
+                if until(recorder):
+                    break
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            return recorder
+    return asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("error", [
+    httpx.ReadError("the connection was cut"),
+    ssl.SSLError(1, "[SSL: DECRYPTION_FAILED_OR_BAD_RECORD_MAC] decryption failed or bad record mac"),
+    ConnectionResetError(10054, "An existing connection was forcibly closed by the remote host"),
+])
+def test_the_recorder_connects_again_after_any_error_as_a_browser_does(error):
+    """A TLS alert reaches the tool as ssl.SSLError, no httpx error, and it ended the recorder for
+    good: most likely why one phone stream each went silent in games 16 and 20 (28 Nov). A browser
+    connects again after any of these."""
+    asked = []
+
+    async def answer(request):
+        asked.append(request.headers.get("last-event-id"))
+
+        async def body():
+            yield b'id: run-3\nevent: state\ndata: {"n": 1}\n\n'
+            if len(asked) == 1:
+                raise error                                  # the first connection breaks
+            await asyncio.sleep(60)
+        return httpx.Response(200, content=body())
+
+    recorder = record(answer, until=lambda r: len(r.msgs) == 2)
+    assert asked == [None, "run-3"] and recorder.connects == 2
+    assert recorder.msgs == [("state", {"n": 1})] * 2
+    assert [why.split(":")[0] for _, why in recorder.ends] == [type(error).__name__]
+
+
+def test_a_message_that_is_not_json_is_skipped_as_the_page_does():
+    async def answer(request):
+        async def body():
+            yield b'event: state\ndata: {"n": \n\nevent: state\ndata: {"n": 2}\n\n'
+            await asyncio.sleep(60)
+        return httpx.Response(200, content=body())
+
+    recorder = record(answer, until=lambda r: r.msgs)
+    assert recorder.msgs == [("state", {"n": 2})] and recorder.skipped == 1
+    assert recorder.connects == 1 and recorder.ends == []                 # the stream went on
+    game = recorded(GAME)
+    game.skipped = 1
+    assert tool.stream_problem(game, 7) == "1 message(s) that are not JSON"
+
+
+def test_the_recorder_keeps_why_each_connection_or_try_ended():
+    tries = []
+
+    async def answer(request):
+        tries.append(request.url.path)
+        if len(tries) == 1:
+            return httpx.Response(429)                       # e.g. Cloudflare's rate rule
+        if len(tries) == 2:                                  # one message, then the server ends it
+            return httpx.Response(200, content=b'id: run-1\nevent: state\ndata: {"n": 1}\n\n')
+
+        async def body():
+            yield b": ping\n\n"
+            await asyncio.sleep(60)
+        return httpx.Response(200, content=body())
+
+    recorder = record(answer, until=lambda r: r.connects == 2 and r.heard_at and r.heard_at >= r.connected_at[1])
+    assert [why for _, why in recorder.ends] == ["status 429", "ended by the server"]
+    assert recorder.msgs == [("state", {"n": 1})]                         # a ping is heard, not kept
+
+
+def test_a_cut_stream_tells_its_story_and_each_game_counts_the_cuts():
+    cut = tool.Recorder(None, "/stream/live")
+    cut.connected_at, cut.connects = [97.6, 151.1], 2
+    cut.ends, cut.heard_at = [(150.3, "SSLError: [SSL] bad record mac")], 152.1
+    assert tool.stream_story(cut, 100.0) == ("connected at -2.4 s, +51.1 s; ended at +50.3 s: "
+                                             "SSLError: [SSL] bad record mac; last heard at +52.1 s")
+    quiet = tool.Recorder(None, "/stream/game")
+    quiet.connected_at, quiet.connects, quiet.heard_at = [98.1], 1, 120.4
+    assert tool.stream_story(quiet, 100.0) == "connected at -1.9 s; last heard at +20.4 s"
+    assert tool.stream_story(tool.Recorder(None, "/stream/game"), 100.0) == "never connected; heard nothing"
+    fine = tool.Recorder(None, "/stream/game")
+    fine.connected_at, fine.connects = [98.1], 1
+    assert tool.cuts([fine, fine]) == "phone streams cut: none of 2"
+    refused = tool.Recorder(None, "/stream/game")
+    refused.connected_at, refused.connects = [98.1], 1
+    refused.ends = [(130.0, "RemoteProtocolError: peer closed"), (131.5, "status 429"), (135.0, "status 429")]
+    assert tool.cuts([cut, quiet, fine, refused]) == ("phone streams cut: 2 of 4 (status 429 2, SSLError 1, "
+                                                      "RemoteProtocolError 1); connected again: 1")
+
+
+def test_after_a_restart_a_stream_counts_its_first_connection_after_the_app_went_down():
+    recorder = tool.Recorder(None, "/stream/game")
+    recorder.connected_at = [10.0, 40.0, 75.0, 90.0]         # cut at 40 s for another reason; the app went down at 70 s
+    assert tool.came_back(recorder, 70.0) == 75.0
+    assert tool.came_back(recorder, 95.0) is None
 
 
 def test_a_phone_opens_the_page_as_the_page_does():

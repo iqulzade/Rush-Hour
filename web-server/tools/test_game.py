@@ -10,8 +10,9 @@ Through Cloudflare (players and streams online, admin calls on this machine):
 A rehearsal with real phones: --phones N keeps the game in Lobby until N phones have joined
 (by the QR on the admin page's stage view, or the PIN), then it plays on with them.
 A class's load (build step 6): --streams makes every player behave like the page on a phone
-(it loads what the page loads, keeps both streams open and reconnects as the page does), and
---arrive SECONDS spreads their arrival, as a class scans the QR:
+(it loads what the page loads, keeps both streams open and, like the page, connects again
+after any error; each game says how many streams were cut and by what), and --arrive SECONDS
+spreads their arrival, as a class scans the QR:
     --players 60 --streams --arrive 30
 
 With --restart-wait MINUTES the game stays Running until somebody has ended the app's process
@@ -44,6 +45,7 @@ import os
 import random
 import sys
 import time
+from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 from statistics import median
@@ -116,42 +118,46 @@ def retry_delay(attempt):
 
 class Recorder:
     """The (event, data) of every SSE message of `path`, and when each arrived (`at_us`). Like a
-    browser it connects again, with the last id, when the connection ends: after wait(attempt)
-    seconds, attempt counting the tries since the last good connection (0.5 s each by default;
-    a phone waits as the page does). `connects` counts the connections, `connected_at` holds
-    when each began (time.monotonic())."""
+    browser it connects again, with the last id, whatever ended the connection: after
+    wait(attempt) seconds, attempt counting the tries since the last good connection (0.5 s each
+    by default; a phone waits as the page does). `connects` counts the connections,
+    `connected_at` holds when each began, `ends` when and why each connection or try ended, and
+    `heard_at` when the stream last sent anything, pings too (all time.monotonic()). A message
+    that is not JSON is skipped, as the page skips it, and counted in `skipped`."""
 
     def __init__(self, client, path, wait=lambda attempt: 0.5):
         self.client, self.path, self.wait = client, path, wait
         self.msgs, self.at_us, self.connects, self.connected_at = [], [], 0, []
+        self.ends, self.heard_at, self.skipped = [], None, 0
         self.last_id, self.attempt = None, 0
         self.ready = asyncio.Event()                  # set by the first message (the snapshot)
 
     async def run(self):
         while True:
             try:
-                await self._listen()
-            except httpx.HTTPError:
-                pass
+                why = await self._listen()
+            except Exception as exc:     # a browser connects again after any error; a TLS alert,
+                why = f"{type(exc).__name__}: {exc}"[:100]     # say, comes as ssl.SSLError
+            self.ends.append((time.monotonic(), why))
             await asyncio.sleep(self.wait(self.attempt))
             self.attempt += 1
 
     async def _listen(self):
+        """One connection or try; returns why it ended, unless an error ended it."""
         headers = {"Last-Event-ID": self.last_id} if self.last_id else {}
         async with self.client.stream("GET", self.path, headers=headers,
                                       timeout=httpx.Timeout(10, read=None)) as response:
             if response.status_code != 200:
-                return
+                return f"status {response.status_code}"
             self.connects += 1
             self.connected_at.append(time.monotonic())
             self.attempt = 0
             event, data = "message", []
             async for line in response.aiter_lines():
+                self.heard_at = time.monotonic()
                 if line == "":
                     if data:
-                        self.msgs.append((event, json.loads("\n".join(data))))
-                        self.at_us.append(time.time_ns() // 1000)
-                        self.ready.set()
+                        self._keep(event, data)
                     event, data = "message", []
                 elif not line.startswith(":"):              # ":" lines are keep-alive pings
                     name, _, value = line.partition(":")
@@ -162,6 +168,17 @@ class Recorder:
                         data.append(value)
                     elif name == "id":
                         self.last_id = value
+        return "ended by the server"
+
+    def _keep(self, event, data):
+        try:
+            payload = json.loads("\n".join(data))
+        except ValueError:                                  # net.js handle() skips it too
+            self.skipped += 1
+            return
+        self.msgs.append((event, payload))
+        self.at_us.append(time.time_ns() // 1000)
+        self.ready.set()
 
 
 def client(url, host, **headers):
@@ -311,21 +328,54 @@ def seen_states(recorder, gid):
 
 def stream_problem(recorder, gid):
     """What is wrong with one recorded stream of game `gid`, or None: it must tell the game's
-    Start (running) and Reveal (revealed), and nothing about A, B, C from the one to the other
-    (a snapshot that tells Running is checked too)."""
+    Start (running) and Reveal (revealed), nothing about A, B, C from the one to the other (a
+    snapshot that tells Running is checked too), and only JSON."""
     states = seen_states(recorder, gid)
     i_run = next((i for i, s in states if s == "running"), None)
     i_rev = next((i for i, s in states if s == "revealed"), None)
     if i_run is None or i_rev is None:
         return "no Start or no Reveal"
     found = next((leaks(d) for _, d in recorder.msgs[i_run:i_rev] if leaks(d)), None)
-    return f"between them: {found}" if found else None
+    if found:
+        return f"between them: {found}"
+    return f"{recorder.skipped} message(s) that are not JSON" if recorder.skipped else None
 
 
 def state_delays_us(recorder, gid):
     """How late each state message of game `gid` reached this stream (arrival - server time)."""
     return [at - d["server_time_us"] for (event, d), at in zip(recorder.msgs, recorder.at_us)
             if event == "state" and d.get("game_id") == gid and isinstance(d.get("server_time_us"), int)]
+
+
+def stream_story(recorder, t0):
+    """When a stream connected, when and why its connections or tries ended, and when it last
+    heard anything, in seconds from t0 (time.monotonic(), Start): why a stream failed."""
+    def at(t):
+        return f"{t - t0:+.1f} s"
+    story = [f"connected at {', '.join(map(at, recorder.connected_at))}" if recorder.connected_at
+             else "never connected"]
+    story += [f"ended at {at(t)}: {why}" for t, why in recorder.ends[:5]]
+    if len(recorder.ends) > 5:
+        story.append(f"{len(recorder.ends) - 5} more ends")
+    story.append(f"last heard at {at(recorder.heard_at)}" if recorder.heard_at is not None else "heard nothing")
+    return "; ".join(story)
+
+
+def cuts(recorders):
+    """How many of the phones' streams were cut, by what, and how many connected again."""
+    cut = [r for r in recorders if r.ends]
+    if not cut:
+        return f"phone streams cut: none of {len(recorders)}"
+    why = Counter(reason.split(":")[0] for r in cut for _, reason in r.ends)
+    return (f"phone streams cut: {len(cut)} of {len(recorders)} ("
+            + ", ".join(f"{kind} {n}" for kind, n in why.most_common())
+            + f"); connected again: {sum(r.connects > 1 for r in recorders)}")
+
+
+def came_back(recorder, down_at):
+    """When the stream connected again after down_at (the app's last answer before it went
+    down), or None: an earlier reconnect, for another reason, does not count."""
+    return next((t for t in recorder.connected_at if t > down_at), None)
 
 
 async def agent_down(admin, timeout):
@@ -404,8 +454,9 @@ async def state_or_none(public):
 
 
 async def watch_restart(public, players, start, minutes, rep):
-    """Wait until the app stops answering (somebody ended its process) and is back. Returns when
-    it was back (time.monotonic()), or None if nobody ended it."""
+    """Wait until the app stops answering (somebody ended its process) and is back. Returns its
+    last answer before it went down and when it was back (time.monotonic()), or None if nobody
+    ended it."""
     rep.info(f"Running: END THE APP'S PROCESS NOW (waiting up to {minutes:g} min)")
     answered = time.monotonic()
     end = answered + 60 * minutes
@@ -427,7 +478,7 @@ async def watch_restart(public, players, start, minutes, rep):
               f"the same game {start['game_id']} runs on, with the same Start")
     known = await asyncio.gather(*(p.http.get("/api/me") for p in players))
     rep.check(all(r.status_code == 200 for r in known), f"all {len(players)} players are still known by their cookies")
-    return back
+    return answered, back
 
 
 def score(answer, actual, top):
@@ -453,7 +504,8 @@ async def play(args, token, number, rep):
         players = [(Phone if args.streams else Player)(args, f"g{gid}p{i:02d}") for i in range(args.players)]
         phones = [p for p in players if isinstance(p, Phone)]
         refused, seen = [], []            # (action, expected status, got); public leaks
-        back = None                       # when the app was back, with --restart-wait
+        restart = None                    # (its last answer, back) with --restart-wait
+        t_start = time.monotonic()        # Start, for the story of a stream that failed
         try:
             await asyncio.sleep(0.5)      # both recorders connected
 
@@ -482,6 +534,7 @@ async def play(args, token, number, rep):
                      f"(limit {status['clock']['limit_ms']} ms), watermark "
                      f"{status['watermark_lag_s']:.1f} s old (limit 10 s)")
             start = (await admin.post("/api/admin/start")).json()
+            t_start = time.monotonic()
             await asyncio.sleep(1)
             late = Player(args, f"g{gid}late")
             r = await late.join(pin)
@@ -490,7 +543,7 @@ async def play(args, token, number, rep):
             refused.append(("answer while Running", 409, (await players[1].answer(1, 5)).status_code))
             await probe(public, players[0], "Running", seen)
             if args.restart_wait:
-                back = await watch_restart(public, players, start, args.restart_wait, rep)
+                restart = await watch_restart(public, players, start, args.restart_wait, rep)
                 await probe(public, players[0], "Running after the restart", seen)
             await asyncio.sleep(max(0, args.seconds - 1))
             down = args.agent_outage and await agent_down(admin, OUTAGE_WAIT_S)
@@ -569,7 +622,8 @@ async def play(args, token, number, rep):
     for channel, recorder in streams.items():
         msgs = recorder.msgs
         want = 2 if args.restart_wait else 1
-        rep.check(recorder.connects == want, f"/stream/{channel}: {recorder.connects} connection(s) (expected {want})")
+        rep.check(recorder.connects == want, f"/stream/{channel}: {recorder.connects} connection(s) (expected {want})"
+                  + ("" if recorder.connects == want else f": {stream_story(recorder, t_start)}"))
         states = [(i, d.get("state")) for i, (event, d) in enumerate(msgs)
                   if event == "state" and d.get("game_id") == gid]
         i_run = next((i for i, s in states if s == "running"), None)
@@ -587,15 +641,18 @@ async def play(args, token, number, rep):
     rep.check(not seen, "public endpoints in Running, Guessing and Locked showed nothing about A, B, C"
               + (f": {seen[:3]}" if seen else ""))
     if phones:
-        bad = [f"{p.nickname} {ch}: {problem}" for p in phones for ch, r in p.streams.items()
-               if (problem := stream_problem(r, gid))]
+        bad = [f"{p.nickname} {ch}: {problem} ({stream_story(r, t_start)})" for p in phones
+               for ch, r in p.streams.items() if (problem := stream_problem(r, gid))]
         rep.check(not bad, f"all {2 * len(phones)} phone streams carried the Start and the Reveal, and nothing "
                            f"about A, B, C between them" + (f": {bad[:3]}" if bad else ""))
+        rep.info(cuts([r for p in phones for r in p.streams.values()]))
         delays = [d / 1000 for p in phones for r in p.streams.values() for d in state_delays_us(r, gid)]
         rep.check(bool(delays) and p99(delays) <= DELAY_P99_MS,
                   f"the phones heard of each change of state: {spread(delays)} (p99 limit {DELAY_P99_MS} ms)")
-        if back is not None:
-            again_at = [r.connected_at[1] - back for p in phones for r in p.streams.values() if len(r.connected_at) > 1]
+        if restart is not None:
+            down_at, back = restart
+            again_at = [t - back for p in phones for r in p.streams.values()
+                        if (t := came_back(r, down_at)) is not None]
             rep.check(len(again_at) == 2 * len(phones) and max(again_at) <= BACK_LIMIT_S,
                       f"{len(again_at)} of {2 * len(phones)} phone streams came back after the restart, the last "
                       f"{max(again_at, default=0):.1f} s after the app (limit {BACK_LIMIT_S} s)")
