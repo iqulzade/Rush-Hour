@@ -251,6 +251,9 @@ cookie (it asks on every load) and still refuses a forged cookie (401).
      1.8 GHz, the test client included). 31 phones that load the page in the same second have it
      in 9.3 s, 60 in 17.8 s; a class that scans the QR over half a minute does not queue. Left as
      it is (28 Nov), to be judged again at the classroom rehearsal.
+   - The agent stopped in the middle of a game (28 Nov, game 35, a planned 120 s pause). The
+     counts waited with the warning, and Reveal was refused until job-agent was back. Then Q1 was
+     exact (5 == 5), and every start of those 6 minutes was stored once.
 
 ## Sources
 

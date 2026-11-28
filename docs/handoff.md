@@ -173,11 +173,27 @@ Sub-steps:
     judged at the classroom rehearsal. If it is slow then, there are two options: Cloudflare
     keeps `/static/` (the biggest gain, but it reverses "never cache" and needs a purge at each
     deploy), or the app serves the files from memory.
-- **6.3 Faults**, each one game:
-  - the app's restart: the user ends the process;
-  - the agent's pause: `ssh cron bash rush/agent-pause.sh 120 75` with the user's yes, then
-    `--agent-outage`, then `check_stream.py starts` over the game;
-  - Wi-Fi: the user's phone in airplane mode for about 30 s.
+- **6.3 Faults**, one game each, with 60 streaming phones unless noted:
+  - **The agent's pause: done on 28 Nov (game 35).**
+    - One background command, so that the game starts only if the pause was planned:
+      `ssh -o BatchMode=yes cron bash rush/agent-pause.sh 120 75` (with the user's yes), then
+      straight away `test_game.py --games 1 --players 60 --streams --arrive 30 --agent-outage`
+      with the Cloudflare options as in 6.2.
+    - All checks passed:
+      - job-agent was down at Stop, and the counts waited with the warning;
+      - in Locked, Reveal was refused (409), and the counts were final as soon as job-agent was
+        back;
+      - Q1 5 == 5, and the recount agreed.
+    - The event age's p99 was 118.6 s: the paused starts arrived late, and the counts, going by
+      their stamps, were exact.
+    - `check_stream.py starts` over 22:01 to 22:07 passed every check:
+      - 187 starts, each stored once;
+      - A, B and C on schedule;
+      - the heartbeat paused 123.1 s, with 0 duplicates.
+  - The app's restart (`--restart-wait 3`): the user ends the app's process when the admin page
+    shows Running.
+  - Wi-Fi (`--phones 1`, with 30 API players): the user's phone in airplane mode for about 30 s
+    while the game is Running, then back; it answers both questions.
 - **6.4 Class.** `docs/class.md`, then the classroom rehearsal on a day the user picks. The
   runbook says to show the QR a minute or so before Start, so that the class doesn't load the
   page in the same second.
