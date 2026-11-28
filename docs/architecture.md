@@ -235,6 +235,9 @@ cookie (it asks on every load) and still refuses a forged cookie (401).
 6. **Tests:** 10 full games with model == log for Q1 every time and C hitting about a
    third of its runs; 60 simulated players; restart app and stop agent mid-game; drop
    Wi-Fi on a phone; one classroom rehearsal with real phones.
+   - The tools (28 Nov): `test_game.py --streams --arrive --agent-outage`, `load_page.py` and
+     `agent-pause.sh SECONDS DELAY`. A planned 20 s pause of job-agent, with no game, lost
+     nothing: 94 starts in 3 minutes, each stored once, and the backlog sent within a second.
 
 ## Sources
 

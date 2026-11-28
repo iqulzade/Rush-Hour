@@ -49,22 +49,24 @@ Don't push unless the user asks.
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
 | 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule left as it is | 63cfd07, 3c4e533 |
-| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 tools | see section 3 |
+| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 done, 6.2 next | 320ddc5; see section 3 |
 
 What runs where:
 
 - **rush-app service:** commit 3c4e533, everything of step 5, deployed by the user on 28 Nov
   with all checks passed. The deployed commit is in `C:\rush-app\COMMIT`; only administrators
   can read it, and `web.ps1` prints it. Later commits that touch only docs need no deploy.
-- **10.13.2.4:** job-agent and the timers as of 07dbf0f (deployed 25 Nov 21:09). Two later
-  commits touch `cron-server/`, but only its `CLAUDE.md` and `setup-root.sh` (the user's root
-  script). `ssh cron rush-status` lists the sha256 of every deployed file.
+- **10.13.2.4:** `cron-server/` as of 320ddc5, deployed by the user on 28 Nov 20:26: job-agent
+  and the timers unchanged since 07dbf0f, plus `agent-pause.sh` with its later mode.
+  `ssh cron rush-status` lists the sha256 of every deployed file; all 15 matched the repo after
+  that deploy. (`git ls-files | xargs sha256sum` in Git Bash marks each name with a `*`, the
+  binary mode: compare without it.)
 - **Tunnel:** `rush-tunnel` is installed, Manual, normally stopped.
 - **Cloudflare:** cache rule `Rush Hour: never cache`; rate rule `Rush Hour flood` (400 requests
   per 10 s per IP). It does not list `/api/schedule` and `/api/starts`, by the user's decision
   (section 3); the expression with them is in `docs/setup.md`, section 4 B.2.
-- **Tests:** `python -m pytest` in `web-server/`: 2571 passed with the 5.6 tools (2557 at
-  d8c12be). Ten of them (`tests/test_js.py`) drive headless Chrome.
+- **Tests:** `python -m pytest` in `web-server/`: 2597 passed with the 6.1 tools (2571 with the
+  5.6 tools). Ten of them (`tests/test_js.py`) drive headless Chrome.
 
 ## 3. What comes next
 
@@ -113,14 +115,29 @@ answered yes:
 - a runbook for the presenters goes in `docs/class.md`.
 
 Sub-steps:
-- **6.1 Tools.**
-  - `test_game.py` gets `--streams` (players behave like the page on a phone), `--arrive`,
+- **6.1 Tools: done on 28 Nov (320ddc5).**
+  - `test_game.py` got `--streams` (players behave like the page on a phone), `--arrive`,
     `--agent-outage`, the phones' checks after a restart, and a closing table with two checks:
     Q1 == model in every game, and C hits inside the 99 % range of a third (11 to 30 of 60).
-  - `agent-pause.sh` gets its later mode.
+  - `agent-pause.sh` got its later mode.
   - New: `tools/load_page.py`.
-  - Then: deploy `agent-pause.sh` (`cron.ps1`, the user says yes), and try one pause with no
-    game, checking that every start comes once.
+  - Smoke runs through Cloudflare:
+    - `load_page.py --phones 5`: 1.3 MB in 1.5 s.
+    - Game 14, with 10 streaming phones: all checks passed. The page's data p99 172 ms, the
+      state changes p99 20 ms, the answers p99 125 ms.
+    - Its first try, game 13, failed on 2 of the 20 phone streams. The tool's phones did not
+      wait for their streams to open, so two opened after the Start and missed it. Now a phone
+      listens on both streams before it joins, as the page does. A snapshot counts as a state seen, and is
+      itself checked for leaks.
+  - Deployed by the user on 28 Nov 20:26. The deploy stamped one A start 509 ms late, as
+    deploys do.
+  - The trial pause, with no game (`agent-pause.sh 20 30`): JOBS got nothing from 20:35:24.7
+    to 20:35:46.4, then the backlog within a second. `check_stream.py starts` over 20:34 to
+    20:37 passed every check:
+    - 94 starts, each stored once;
+    - A, B and C all on schedule;
+    - the heartbeat paused 22.9 s, with 0 duplicates;
+    - A and B stamped 23 ms after their second at p99.
 - **6.2 Load.** First `check_stream.py lateness 1`. Then 10 games of 60 streaming phones
   through Cloudflare (`--games 10 --players 60 --streams --arrive 30`, about 35 minutes, with no
   SSH or deploy meanwhile), and `load_page.py` with 31 and 60 phones, with and without
