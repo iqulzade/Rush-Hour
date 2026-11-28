@@ -57,7 +57,7 @@ It must end with "All checks passed".
    including, the second in which you press Stop.
    - Late students can still join.
    - Talk about the model; press **Stop** whenever you like (about a minute works well).
-6. **Guessing.** The students have 60 s to answer on their phones.
+6. **Guessing.** The students have 30 s to answer on their phones.
    - They fill in one or both boxes and press **Send answers** once. An empty box scores 0. With
      the same points, the earlier press ranks first.
    - "Answers close" shows the time left.

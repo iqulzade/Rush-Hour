@@ -49,7 +49,7 @@ Don't push unless the user asks.
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
 | 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule left as it is | 63cfd07, 3c4e533 |
-| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 to 6.3 done; 6.4: the runbook and the changes before class done, deploy and rehearsal next | 320ddc5, 8eb2005, fd6854d; see section 3 |
+| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 to 6.3 done; 6.4: the runbook, the changes before class and 30 s to answer done; deploy and rehearsal next | 320ddc5, 8eb2005, fd6854d; see section 3 |
 
 What runs where:
 
@@ -65,8 +65,9 @@ What runs where:
 - **Cloudflare:** cache rule `Rush Hour: never cache`; rate rule `Rush Hour flood` (400 requests
   per 10 s per IP). It does not list `/api/schedule` and `/api/starts`, by the user's decision
   (section 3); the expression with them is in `docs/setup.md`, section 4 B.2.
-- **Tests:** `python -m pytest` in `web-server/`: 2611 passed with the changes before class
-  (2606 with the 6.3 fix). Thirteen of them (`tests/test_js.py`) drive headless Chrome.
+- **Tests:** `python -m pytest` in `web-server/`: 2611 passed with 30 s to answer, as with the
+  changes before class (2606 with the 6.3 fix). Thirteen of them (`tests/test_js.py`) drive
+  headless Chrome.
 
 ## 3. What comes next
 
@@ -225,8 +226,8 @@ Sub-steps:
       page in the same second.
     - Its texts quote the admin page and the phones word for word; keep them in step if those
       change.
-  - **Changes before class** (the user's requests on 28 Nov). The plan is the current plan file
-    (section 8); its four questions were answered:
+  - **Changes before class** (the user's requests on 28 Nov). The plan is
+    `before-class-approved.md` (section 8); its four questions were answered:
     1. One Send button; one box may stay empty (it scores 0).
     2. Every player in the results, with their time as seconds after Stop.
     3. That list on the admin page too, for the projector, after Reveal only.
@@ -244,8 +245,17 @@ Sub-steps:
     the easiest way to read the Start second, so it too shows hours and minutes during a game,
     redrawn at once on each game message. The Live tab's wheel still sweeps its hand with the
     server's second: an analog dial, hard to read to the second.
+  - **30 s to answer** (the user's request on 28 Nov, after the changes before class; the plan is
+    the current plan file, section 8):
+    - the deadline is Stop + 30 s instead of 60 s (`GUESS_US` in `app/engine.py`);
+    - the phone's countdown and its bar, and the admin page's "Answers close", read the deadline
+      from the server. Only two placeholders in `static/index.html` said "1:00";
+    - `test_game.py --guess` defaults to 30. Against a service still on 60 s, pass `--guess 60`;
+    - a dry run with 30 s set inside the test process found the 3 tests that assumed 60 s;
+    - the visible check: a phone and the admin page in the first second after Stop read "0:30",
+      "0:30 to answer" and "0:30 left".
   - **Next:**
-    - the user deploys with `deploy\web.ps1`;
+    - the user deploys both commits with `deploy\web.ps1`;
     - Claude runs `check_online.py --local`, then through Cloudflare, and one test game;
     - a short check with the user's phone;
     - then the classroom rehearsal with real phones, following the runbook, on a day before
@@ -417,8 +427,9 @@ These are not in `CLAUDE.md`, and they stay in force.
   - step 5 (the pages): `%USERPROFILE%\.claude\plans\step-5-pages-approved.md`;
   - step 6, with its 6.2 and 6.3 follow-ups: `%USERPROFILE%\.claude\plans\step-6-tests-approved.md`
     (5.6's is recorded in section 3);
-  - the current one, the changes before class (one Send button, everybody's results, the
-    counted seconds hidden):
+  - the changes before class (one Send button, everybody's results, the counted seconds
+    hidden): `%USERPROFILE%\.claude\plans\before-class-approved.md`;
+  - the current one, 30 s to answer, which carries on the deploy and the checks after it:
     `%USERPROFILE%\.claude\plans\jolly-humming-quilt-of-bbeefb36-07d7-4702-8d63-6af9446008b1.md`.
 - **The earlier session's transcript:** `bbeefb36-07d7-4702-8d63-6af9446008b1.jsonl` in the same
   projects folder. It is 57 MB, and grep with context is too slow on it: search it with a short

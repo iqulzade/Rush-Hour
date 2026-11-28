@@ -117,7 +117,7 @@ class PastClock:
 
 
 def play_in_the_past(app, answers=None):
-    """Players join 210 s ago; Start 200 s ago, Stop 130 s ago; they answer 100 s ago; Locked
+    """Players join 210 s ago; Start 200 s ago, Stop 130 s ago; they answer 110 s ago; Locked
     60 s ago, revealed now. answers: {nickname: (answer 1, answer 2)}, None for no answer.
     Returns the players' ids."""
     game = app.state.game
@@ -129,7 +129,7 @@ def play_in_the_past(app, answers=None):
     game.start()
     clock.back_us = 130 * US
     game.stop()
-    clock.back_us = 100 * US
+    clock.back_us = 110 * US                          # 20 s after Stop, before the 30 s deadline
     for name, values in (answers or {}).items():
         for question, value in enumerate(values, 1):
             if value is not None:

@@ -254,11 +254,11 @@ def test_start_refused_is_shown_in_lobby_only(game, state):
     assert status["state"] == state and status["start_refused"] is None and not status["can"]["start"]
 
 
-def test_the_deadline_is_60_s_after_stop_and_strict(game):
+def test_the_deadline_is_30_s_after_stop_and_strict(game):
     run_to(game, "guessing")
     game.db.add_player("p", game.game_id, "Ayla", "ayla", game.clock())
     deadline = game.row["deadline_us"]
-    assert deadline - game.row["stop_us"] == 60 * US
+    assert deadline - game.row["stop_us"] == 30 * US
     game.clock.t = deadline - 1
     game.lock_if_due()
     assert game.state == "guessing"

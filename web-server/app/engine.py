@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
 from game_model import q1 as model_q1, q2_expected as model_q2  # noqa: E402
 
 US = 1_000_000
-GUESS_US = 60 * US                           # Guessing lasts 60 s after Stop
+GUESS_US = 30 * US                           # Guessing lasts 30 s after Stop
 WARN_US = 6 * US                             # no final counts by Stop + 1 s + 5 s: warn (A and B
                                              # leave gaps of up to 4 s; the heartbeat adds up to 1 s)
 LATE_US = 900_000                            # the admin page warns about a start later than this
@@ -171,7 +171,7 @@ class Game:
         self.guess_us = guess_us
         self.watermark_us = None       # job-agent's heartbeat: the newest A, B or C stamp it sent
         self.offset = None             # (offset_s or None, measured_us) from clock.py
-        self._deadline = None          # asyncio TimerHandle for the 60 s deadline
+        self._deadline = None          # asyncio TimerHandle for the deadline, guess_us after Stop
         self.row = db.current_game()
         if self.row is None:
             db.new_game(security.new_pin(), self.now_us(), "startup")

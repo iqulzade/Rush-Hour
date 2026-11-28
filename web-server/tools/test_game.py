@@ -30,7 +30,7 @@ password for the recount from the stream. It prints no secret. Each game:
   1. a new game; the players join; both public streams are recorded;
   2. Start as soon as it is allowed (clock and watermark), play --seconds, Stop;
   3. the players answer near the model while a few try what the rules refuse;
-  4. the 60 s deadline locks the game; Reveal once the counts are final.
+  4. the deadline, 30 s after Stop, locks the game; Reveal once the counts are final.
 Checks: Q1 log == model; the app's Q1 and Q2 equal a recount straight from the JOBS
 stream (written here, not taken from the app); nothing about A, B, C reached a public
 stream or endpoint between Start and Reveal; every refused action was refused; every
@@ -700,7 +700,7 @@ def main():
     parser.add_argument("--games", type=int, default=1)
     parser.add_argument("--players", type=int, default=30)
     parser.add_argument("--seconds", type=int, default=60, help="how long each game runs")
-    parser.add_argument("--guess", type=int, default=60, help="the app's guessing time")
+    parser.add_argument("--guess", type=int, default=30, help="the app's guessing time")
     parser.add_argument("--url", default="http://127.0.0.1:8000", help="players and streams")
     parser.add_argument("--public-host", help="the name players ask for, if it is not in --url")
     parser.add_argument("--admin-url", help="admin calls (default: --url)")

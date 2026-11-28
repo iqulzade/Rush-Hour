@@ -139,7 +139,7 @@ for shared minutes, red only when a heavy job is involved.
 |---|---|---|---|
 | Lobby | admin Start | join with the PIN | sent / hidden |
 | Running | admin Stop, without warning | join, watch Live tab | not sent |
-| Guessing | 60 s deadline | answer both questions once | not sent |
+| Guessing | 30 s deadline | answer both questions once | not sent |
 | Locked | admin Reveal, once counts are final | wait | not sent |
 | Revealed | admin New game | see results, charts, leaderboard | sent / shown, meetings marked |
 | Discarded | admin New game | see that the game ended without results | sent / hidden |

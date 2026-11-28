@@ -85,7 +85,7 @@ web-server/
 
 ## Game states (server-only transitions)
 
-Lobby -(admin Start)-> Running -(admin Stop)-> Guessing -(60 s deadline)-> Locked
+Lobby -(admin Start)-> Running -(admin Stop)-> Guessing -(30 s deadline)-> Locked
 -(admin Reveal, only after watermark >= Stop + 1 s)-> Revealed -(admin New game)-> Lobby.
 Any state before Revealed -(admin Discard)-> Discarded -(admin New game)-> Lobby: it ends
 a game without results, e.g. when job-agent is down after Stop and Reveal cannot come.
