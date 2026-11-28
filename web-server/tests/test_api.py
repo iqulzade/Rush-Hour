@@ -1,6 +1,8 @@
 """The HTTP API: joining, answering, the admin token, rate limits and restarts
 (FastAPI's TestClient, a fake clock, a temporary database, no NATS)."""
 
+import re
+
 import pytest
 from conftest import AUTH, TOKEN, US, heartbeat_msg, ready, start_msg
 from fastapi.testclient import TestClient
@@ -137,6 +139,25 @@ def test_answers_need_a_valid_player_cookie(app, client):
     assert TestClient(app).post("/api/answer", json={"question": 1, "value": 5}).status_code == 401
     forged = TestClient(app, cookies={security.COOKIE: "someone.AAAA"})
     assert forged.post("/api/answer", json={"question": 1, "value": 5}).status_code == 401
+
+
+def test_the_join_qr_carries_the_pin_in_the_link_fragment(app, client):
+    assert client.get("/api/admin/qr").status_code == 401
+    r = client.get("/api/admin/qr", headers=AUTH).json()
+    pin = app.state.game.row["pin"]
+    assert r["link"] == f"http://testserver/#game&pin={pin}"   # a local run links itself
+    assert r["size"] == 29                                       # version 3 at error correction M
+    squares = re.findall(r"M(\d+),(\d+)h1v1h-1z", r["path"])
+    assert "".join(f"M{x},{y}h1v1h-1z" for x, y in squares) == r["path"]   # only unit squares
+    dark = {(int(x), int(y)) for x, y in squares}
+    n = r["size"]
+    for x0, y0 in ((0, 0), (n - 7, 0), (0, n - 7)):             # the three finder patterns
+        for y in range(7):
+            for x in range(7):
+                assert ((x0 + x, y0 + y) in dark) == (max(abs(x - 3), abs(y - 3)) != 2), (x0, y0, x, y)
+    to_revealed(app, client)
+    admin(client, "new-game")
+    assert client.get("/api/admin/qr", headers=AUTH).json()["link"].endswith(f"pin={app.state.game.row['pin']}")
 
 
 def test_api_me_without_a_cookie_says_not_joined_and_refuses_a_forged_one(app, client):

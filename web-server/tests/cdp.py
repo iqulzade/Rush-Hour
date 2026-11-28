@@ -116,8 +116,11 @@ class Session:
                 return msg.get("result", {})
             self.events.append(msg)
 
-    def evaluate(self, expression):
-        r = self.send("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
+    def evaluate(self, expression, gesture=False):
+        """The expression's value. gesture: run it as a user's action (full screen, for one,
+        is refused otherwise)."""
+        r = self.send("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True,
+                      userGesture=gesture)
         return r.get("result", {}).get("value")
 
     def open(self, url, device=PHONE, wait_for="true", timeout=15.0):

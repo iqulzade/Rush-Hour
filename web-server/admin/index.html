@@ -7,18 +7,106 @@
 <meta name="robots" content="noindex">
 <title>Rush Hour admin</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/courier-prime-700-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/caladea-700-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/css/fonts.css">
 <link rel="stylesheet" href="/static/css/tokens.css">
 <link rel="stylesheet" href="/static/css/site.css">
+<link rel="stylesheet" href="/admin/admin.css">
+<script type="module" src="/admin/admin.js"></script>
 </head>
 <body>
 <header class="bar">
   <h1 class="brand">Rush Hour <span>admin</span></h1>
+  <p class="status">
+    <span class="dot" data-conn="connecting" aria-hidden="true"></span>
+    <span id="conn" class="visually-hidden" role="status">Connecting</span>
+    <time id="clock" aria-label="Server time">--:--:--</time>
+    <button type="button" id="signout" class="quiet" hidden>Sign out</button>
+  </p>
 </header>
-<main id="main">
-  <h2>Game control</h2>
-  <p>The controls and the stage view with the QR come in build step 5.5. Until then
-    <code>tools/test_game.py</code> drives the game.</p>
+
+<main id="main" class="admin">
+  <form id="signin" class="signin" novalidate hidden>
+    <h2>Sign in</h2>
+    <label class="field" for="token"><span>Admin token</span>
+      <input id="token" name="token" type="password" autocomplete="off" spellcheck="false"
+             aria-describedby="token-help token-error">
+    </label>
+    <p id="token-help" class="note">It stays in this browser tab only, until you close the tab.</p>
+    <p id="token-error" class="field-error" hidden></p>
+    <button type="submit" class="primary">Sign in</button>
+  </form>
+
+  <div id="console" class="console" hidden>
+    <section class="panel game-panel" aria-labelledby="state-title">
+      <p class="kicker">Game <span class="num" data-f="game">–</span></p>
+      <h2 id="state-title" class="state" data-f="state">–</h2>
+      <ol class="route" aria-label="Where the game is">
+        <li data-step="lobby">Lobby</li>
+        <li data-step="running">Running</li>
+        <li data-step="guessing">Guessing</li>
+        <li data-step="locked">Locked</li>
+        <li data-step="revealed">Revealed</li>
+      </ol>
+      <p class="hint" data-f="hint"></p>
+      <div class="actions" role="group" aria-label="Game control">
+        <button type="button" class="action" data-act="start">Start</button>
+        <button type="button" class="action" data-act="stop">Stop</button>
+        <button type="button" class="action" data-act="reveal">Reveal</button>
+        <button type="button" class="action" data-act="new-game">New game</button>
+        <button type="button" class="action danger" data-act="discard">Discard</button>
+      </div>
+      <p class="action-note" data-f="action" role="status"></p>
+      <dl class="facts">
+        <dt>PIN</dt><dd class="num pin" data-f="pin"></dd>
+        <dt>Players</dt><dd class="num" data-f="players"></dd>
+        <dt>Answers</dt><dd><span class="num" data-f="answers-1"></span> to 1 ·
+          <span class="num" data-f="answers-2"></span> to 2</dd>
+        <dt>Counted</dt><dd class="num" data-f="window"></dd>
+        <dt>Answers close</dt><dd class="num" data-f="deadline">–</dd>
+      </dl>
+    </section>
+
+    <section class="panel join-panel" aria-labelledby="join-title">
+      <h2 id="join-title">Join</h2>
+      <svg class="qr" data-f="qr-small" role="img" aria-label="QR code of the join link"></svg>
+      <p class="link"><a data-f="link" target="_blank" rel="noopener noreferrer"></a></p>
+      <button type="button" class="primary" data-f="show-stage">Show on the projector</button>
+      <p class="note">Full screen: the QR, the PIN, the address and the number of players, nothing
+        else. Esc closes it.</p>
+      <p class="note">Student page: <a href="/#live" target="_blank" rel="noopener">Live</a> ·
+        <a href="/#game" target="_blank" rel="noopener">Game</a> (the results after Reveal)</p>
+    </section>
+
+    <section class="panel checks-panel" aria-labelledby="checks-title">
+      <h2 id="checks-title">Checks</h2>
+      <ul class="checks" data-f="checks"></ul>
+      <ul class="warnings" data-f="warnings" aria-live="polite"></ul>
+    </section>
+  </div>
+
+  <section id="stage" class="stage" aria-label="Join the game" hidden>
+    <div class="stage-join">
+      <svg class="qr" data-f="qr-big" role="img" aria-label="QR code of the join link"></svg>
+      <div class="stage-words">
+        <p class="stage-address" data-f="address"></p>
+        <p class="stage-pin"><span class="label">PIN</span> <span class="num" data-f="stage-pin"></span></p>
+        <p class="stage-players"><span class="num" data-f="stage-players">0</span>
+          <span data-f="stage-players-word">players have</span> joined</p>
+      </div>
+    </div>
+    <p class="stage-closed" data-f="stage-closed" hidden>Joining is closed.</p>
+    <button type="button" class="quiet stage-close" data-f="close-stage">Close</button>
+  </section>
+
+  <dialog id="confirm" aria-labelledby="confirm-text">
+    <p id="confirm-text"></p>
+    <div class="dialog-actions">
+      <button type="button" class="action" data-f="confirm-no">Keep it</button>
+      <button type="button" class="action danger" data-f="confirm-yes">Yes</button>
+    </div>
+  </dialog>
 </main>
 </body>
 </html>

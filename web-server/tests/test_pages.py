@@ -118,6 +118,17 @@ def test_the_admin_page_never_through_cloudflare(service):
     assert r.status_code == 404
 
 
+def test_the_join_qr_links_the_public_name_and_the_admin_files_stay_local(service):
+    r = service.get(f"http://{ADMIN_NAME}/api/admin/qr", headers=AUTH).json()
+    assert r["link"] == f"https://{PUBLIC}/#game&pin={r['link'][-6:]}"
+    assert service.get(f"http://{PUBLIC}/api/admin/qr", headers=AUTH).status_code == 404
+    for path, kind in (("/admin/admin.js", "text/javascript"), ("/admin/admin-view.js", "text/javascript"),
+                       ("/admin/admin.css", "text/css")):
+        assert service.get(f"http://{PUBLIC}{path}").status_code == 404
+        local = service.get(f"http://{ADMIN_NAME}{path}")
+        assert local.status_code == 200 and local.headers["content-type"].startswith(kind)
+
+
 def test_the_public_page_in_service_mode(service):
     r = service.get(f"http://{PUBLIC}/")
     assert r.status_code == 200 and r.headers["strict-transport-security"] == "max-age=86400"

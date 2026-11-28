@@ -2,7 +2,8 @@
 // Each test module exports `tests`: [name, fn] pairs; fn may be async. The results go into
 // the page, where the browser's DOM dump hands them to pytest.
 
-const MODULES = ["./clock.test.js", "./net.test.js", "./route.test.js", "./live.test.js", "./game.test.js"];
+const MODULES = ["./clock.test.js", "./net.test.js", "./route.test.js", "./live.test.js", "./game.test.js",
+                 "./admin.test.js"];
 
 const lines = [];
 let passed = 0;

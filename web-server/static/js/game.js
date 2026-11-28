@@ -378,7 +378,7 @@ export class GameTab {
     this.fieldError("pin", null);
     this.fieldError("nickname", null);
     this.formError(null);
-    const pin = pinInput.value.trim();
+    const pin = pinInput.value.replace(/\s+/g, "");      // the stage shows it as "123 456"
     const nickname = tidyNickname(nickInput.value);
     if (!/^\d{6}$/.test(pin)) this.fieldError("pin", "Type the 6 digits of the PIN on the screen.");
     if (!nickname || [...nickname].length > NICKNAME_MAX) this.fieldError("nickname", "Type a nickname of 1 to 16 characters.");

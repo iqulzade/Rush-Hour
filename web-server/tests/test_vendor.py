@@ -21,6 +21,7 @@ PINNED = {   # SHA-256 of the files as published
     "static/fonts/courier-prime-700-latin.woff2": "5c7ae1cc9aae183453565c836b74a1b988f5f2e52b65098decb909b3930957ec",
     "static/fonts/courier-prime-700-latin-ext.woff2": "b7ce6854b9082533919ab47566fc92e9dac95d9a9cc209f5ee1922faa6a19ea9",
     "static/fonts/courier-prime-OFL.txt": "9a755af092b494944c99f471be6fddd19b006a448fefdc4717e4ee0aa09a97b0",
+    "app/vendor/qrcodegen.py": "b089855caf16185c61421ea4927c1b213cf9468940d71fa8ab11ef83662dcc84",
 }
 
 
@@ -30,6 +31,6 @@ def test_a_vendored_file_is_the_checked_one(path, sha):
 
 
 def test_every_vendored_file_is_pinned():
-    found = {p.relative_to(WEB).as_posix() for folder in ("static/vendor", "static/fonts")
-             for p in (WEB / folder).iterdir()}
+    found = {p.relative_to(WEB).as_posix() for folder in ("static/vendor", "static/fonts", "app/vendor")
+             for p in (WEB / folder).iterdir() if p.is_file()}
     assert found == set(PINNED)

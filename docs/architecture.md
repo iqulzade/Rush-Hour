@@ -199,7 +199,14 @@ cookie (it asks on every load) and still refuses a forged cookie (401).
 - Admin page: not on the internet. The admin routes exist only for the name 127.0.0.1, which
   only a program on 10.13.2.3 sends, and never for a request that came through Cloudflare
   (`security.AdminNameOnly`); plus an app token. The team reaches it by Remote Desktop over
-  NetBird (decided 28 Nov, instead of an admin name behind Cloudflare Access).
+  NetBird (decided 28 Nov, instead of an admin name behind Cloudflare Access). The page
+  (`web-server/admin/`) keeps the token in its browser tab (sessionStorage, never in an
+  address), reads `/api/admin/status` every second, enables only the buttons the server
+  allows (`can`) and asks before New game and Discard. Its stage view is what the projector
+  shows while the class joins: the QR of `https://rush.baysarb.com/#game&pin=…` (from
+  `/api/admin/qr`, drawn by `app/vendor/qrcodegen.py`), the PIN, the address and the number of
+  players, nothing else. The PIN rides in the link's fragment, which no server or log
+  receives.
 - Players: only nicknames and answers stored; deleted after the presentation.
 - Secrets: service environment variables and `~/rush/state/nats.env` (mode 600),
   never in the repo.

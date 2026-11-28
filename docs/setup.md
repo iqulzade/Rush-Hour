@@ -130,9 +130,11 @@ Check from 10.13.2.3 while it is online and no game runs (reads no secret):
 `web-server\.venv\Scripts\python web-server\tools\check_online.py`
 
 **The admin page** is not on the internet. Connect with NetBird, open Remote Desktop to
-10.13.2.3 and use a browser there: `http://127.0.0.1:8000` (the page comes in build step 5). The
-app has admin routes only for that name and never for a request that came through Cloudflare,
-and each needs the admin token.
+10.13.2.3 and use a browser there: `http://127.0.0.1:8000/admin/`. Sign in with the admin token
+(`RUSH_ADMIN_TOKEN` in `web-server\secrets\dev.env`); the page keeps it in that browser tab only.
+The app has admin routes only for that name and never for a request that came through
+Cloudflare, and each needs the token. "Show on the projector" opens the stage view: the QR of
+the join link, the PIN, the address and the number of players, full screen; Esc closes it.
 
 ## 5. Start Claude Code
 

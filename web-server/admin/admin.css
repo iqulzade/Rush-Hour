@@ -1,0 +1,179 @@
+/* The admin page: the game's controls, the join panel, the checks, and the stage view for the
+   projector. Only tokens.css colors and type; red only where something needs a look (a check
+   that fails, a warning, Discard). */
+
+.admin { max-width: 80rem; }
+.admin [hidden] { display: none !important; }
+
+.quiet {
+  min-height: 36px;
+  padding: 0 var(--gap-3);
+  border: 1px solid var(--rail);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--graphite);
+  font: var(--text-s) var(--serif);
+  cursor: pointer;
+}
+
+/* ---- signing in ---------------------------------------------------------------------- */
+
+.signin {
+  display: grid;
+  gap: var(--gap-2);
+  max-width: 24rem;
+}
+.signin input {
+  min-height: 48px;
+  padding: 0 var(--gap-3);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  font: var(--text-l) var(--mono);
+}
+.signin input[aria-invalid="true"] { border: 2px solid var(--signal); }
+.signin .note { margin: 0; }
+.signin .primary { justify-self: start; margin-top: var(--gap-3); }
+
+/* ---- the console: the game on the left, joining and the checks on the right ---------- */
+
+.console { display: grid; gap: var(--gap-6); }
+@media (min-width: 1000px) {
+  .console {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-areas: "game join" "checks join";
+    align-items: start;
+  }
+  .game-panel { grid-area: game; }
+  .join-panel { grid-area: join; }
+  .checks-panel { grid-area: checks; }
+}
+
+.panel h2 { font-size: var(--text-l); }
+
+.kicker {
+  margin: 0;
+  color: var(--graphite);
+  font: var(--text-s) var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.game-panel .state {
+  margin: var(--gap-1) 0 var(--gap-4);
+  font-size: 3rem;
+  line-height: 1;
+}
+.hint { max-width: 38rem; min-height: 3em; font-size: var(--text-l); }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-2);
+  margin: var(--gap-4) 0 var(--gap-2);
+}
+.action {
+  min-height: 48px;
+  padding: 0 var(--gap-5);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  font: 700 var(--text-m) var(--serif);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--quick) var(--ease-out);
+}
+.action:active { transform: scale(0.97); }
+.action:disabled { opacity: 0.35; cursor: default; transform: none; }
+.action.primary { background: var(--ink); color: var(--paper); }
+.action.danger { border-color: var(--signal); color: var(--signal); }
+.action.primary.danger { background: var(--signal); color: var(--paper); }
+
+.action-note { min-height: 1.5em; font-size: var(--text-s); }
+.action-note.is-error { color: var(--signal); font-weight: 700; }
+
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--gap-2) var(--gap-5);
+  margin: var(--gap-5) 0 0;
+  padding-top: var(--gap-4);
+  border-top: 2px solid var(--ink);
+}
+.facts dt { color: var(--graphite); }
+.facts dd { margin: 0; font-weight: 700; }
+.facts .pin { font-size: var(--text-xl); }
+
+.checks, .warnings { margin: 0; padding: 0; list-style: none; }
+.checks li {
+  display: grid;
+  grid-template-columns: 4.5rem 6.5rem 1fr;
+  gap: var(--gap-3);
+  align-items: baseline;
+  padding: var(--gap-2) 0;
+  border-bottom: var(--rule);
+}
+.mark {
+  padding: 2px 0;
+  border-radius: 2px;
+  font: 700 var(--text-s) var(--mono);
+  text-align: center;
+  text-transform: uppercase;
+}
+.mark.is-ok { background: var(--fog); color: var(--ink); }
+.mark.is-bad { background: var(--signal); color: var(--paper); }
+.mark.is-hidden { border: 1px dashed var(--rail); color: var(--graphite); }
+.warnings li {
+  margin-top: var(--gap-3);
+  padding-left: var(--gap-3);
+  border-left: 3px solid var(--signal);
+}
+
+.join-panel .qr {
+  display: block;
+  width: min(100%, 260px);
+  aspect-ratio: 1;
+  margin-bottom: var(--gap-2);
+}
+.qr { shape-rendering: crispEdges; }
+.qr .qr-light { fill: var(--paper); }
+.qr .qr-dark { fill: var(--ink); }
+.link { margin-bottom: var(--gap-2); font-family: var(--mono); }
+.join-panel .primary { margin: var(--gap-2) 0 var(--gap-3); }
+
+dialog {
+  max-width: 30rem;
+  padding: var(--gap-5);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  color: var(--ink);
+}
+dialog::backdrop { background: rgb(38 38 38 / 0.45); }
+dialog p { font-size: var(--text-l); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: var(--gap-2); margin-top: var(--gap-4); }
+
+/* ---- the stage view: the projector at slide 3, read from the back row ----------------- */
+
+.stage {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 4vh 4vw;
+  background: var(--paper);
+}
+.stage-join {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6vw;
+}
+.stage .qr { width: min(72vh, 46vw); height: min(72vh, 46vw); }
+.stage-words { display: grid; gap: 3vh; }
+.stage-address { margin: 0; font: 700 clamp(28px, 3.6vw, 72px) var(--mono); }
+.stage-pin { margin: 0; display: grid; }
+.stage-pin .label { font: clamp(20px, 2vw, 40px) var(--serif); }
+.stage-pin .num { font: 700 clamp(64px, 10vw, 220px) / 1 var(--mono); white-space: nowrap; }
+.stage-players { margin: 0; color: var(--graphite); font-size: clamp(20px, 2.2vw, 44px); }
+.stage-closed { font: 700 clamp(32px, 5vw, 96px) var(--serif); }
+.stage-close { position: absolute; top: var(--gap-4); right: var(--gap-4); }

@@ -14,7 +14,10 @@ protocol (tests/cdp.py) with a throwaway profile. Skipped without either browser
 5. A revealed game with four players shows what the server counted and scored: the rank, the
    grid's meetings, everybody's answers, the top 10; without the cookie, no "you" anywhere.
    After Stop a phone that has not joined sees the countdown, but no answer form.
-6. The console check is not blind: it reports a CSP violation."""
+6. The admin page runs a game: a wrong and the right token, the status every second, the QR
+   of the join link, Start and Stop, Discard and New game only after their question, the
+   stage view (the QR, the PIN, the address, the players and nothing else).
+7. The console check is not blind: it reports a CSP violation."""
 
 import contextlib
 import datetime
@@ -30,10 +33,10 @@ import cdp
 import httpx
 import pytest
 import uvicorn
-from conftest import AUTH, US, ready, start_msg
+from conftest import AUTH, TOKEN, US, ready, start_msg
 
 from app import schedule, security
-from app.main import STATIC, create_app
+from app.main import ADMIN, STATIC, create_app
 
 pytestmark = pytest.mark.skipif(cdp.BROWSER is None, reason="needs Chrome or Edge")
 JS_TESTS = Path(__file__).resolve().parent / "js"
@@ -41,8 +44,8 @@ LIVE_READY = ("document.querySelectorAll('#next-list li').length === 5 && !!docu
 
 
 class Files(http.server.SimpleHTTPRequestHandler):
-    """/static/ and /tests/js/ only, with the types browsers need for modules."""
-    ROOTS = {"/static/": STATIC, "/tests/js/": JS_TESTS}
+    """/static/, /admin/ and /tests/js/ only, with the types browsers need for modules."""
+    ROOTS = {"/static/": STATIC, "/admin/": ADMIN, "/tests/js/": JS_TESTS}
     extensions_map = {".js": "text/javascript", ".html": "text/html", ".css": "text/css", "": "application/octet-stream"}
 
     def translate_path(self, path):
@@ -163,8 +166,8 @@ def fill(page, selector, value):
     page.evaluate(f"document.querySelector({selector!r}).value = {value!r}")
 
 
-def click(page, selector):
-    page.evaluate(f"document.querySelector({selector!r}).click()")
+def click(page, selector, gesture=False):
+    page.evaluate(f"document.querySelector({selector!r}).click()", gesture)
 
 
 VIEW = "[...document.querySelectorAll('#game [data-view]')].find((n) => !n.hidden)?.dataset.view"
@@ -362,6 +365,72 @@ def test_after_stop_a_phone_that_did_not_join_sees_the_countdown_but_no_form(day
         assert not shown(page, "form.answer")
         assert until(page, slot_text_is("left", r"^[01]:\d\d$"))
         assert not page.problems(), page.problems()
+
+
+def test_the_admin_page_runs_a_game_and_shows_the_join_screen(settings):
+    app = create_app(settings, background=False)
+    game = app.state.game
+    ready(game)
+    state_is = lambda name: f"document.querySelector('[data-f=state]').textContent === {name!r}"  # noqa: E731
+    with serving(app) as url, browser() as page:
+        assert page.open(f"{url}/admin/", cdp.PROJECTOR, "!document.querySelector('#signin').hidden")
+        fill(page, "#token", "not-the-token")
+        click(page, "#signin button[type=submit]")
+        assert until(page, "!document.querySelector('#token-error').hidden")
+        assert "not the admin token" in text(page, "#token-error")
+        refused = page.problems()                                           # the browser logs the 401
+        assert len(refused) == 1 and "status of 401" in refused[0], refused
+        fill(page, "#token", TOKEN)
+        click(page, "#signin button[type=submit]")
+        assert until(page, "!document.querySelector('#console').hidden && " + state_is("Lobby"))
+        assert page.evaluate("sessionStorage.getItem('rush.admin')") == TOKEN   # in this tab only ...
+        assert page.evaluate("location.href") == f"{url}/admin/"               # ... never in the address
+        assert page.evaluate("document.querySelector('#token').value") == ""
+        pin = game.row["pin"]
+        assert text(page, "[data-f=pin]") == f"{pin[:3]} {pin[3:]}"
+        assert until(page, "document.querySelector('[data-f=qr-small] path') !== null")
+        assert page.evaluate("document.querySelector('[data-f=link]').href") == f"{url}/#game&pin={pin}"
+        assert page.evaluate("document.querySelector('[data-act=start]').classList.contains('primary')")
+
+        ready(game)
+        click(page, "[data-act=start]")
+        assert until(page, state_is("Running"))
+        assert page.evaluate("document.querySelector('[data-act=start]').disabled")
+        time.sleep(2.2)                                                     # at least one whole counted second
+        click(page, "[data-act=stop]")
+        assert until(page, state_is("Guessing"))
+        assert until(page, "/ left$/.test(document.querySelector('[data-f=deadline]').textContent)")
+        window = game.public_state()["window"]
+        assert text(page, "[data-f=window]").endswith(f"{window['seconds']} s")
+
+        click(page, "[data-act=discard]")                                   # asks first ...
+        assert until(page, "document.querySelector('#confirm').open")
+        assert text(page, "#confirm-text").startswith(f"Discard game {game.game_id}?")
+        click(page, "[data-f=confirm-no]")                                  # ... and "Keep it" keeps it
+        assert until(page, "!document.querySelector('#confirm').open")
+        assert game.state == "guessing"
+        click(page, "[data-act=discard]")
+        assert until(page, "document.querySelector('#confirm').open")
+        click(page, "[data-f=confirm-yes]")
+        assert until(page, state_is("Discarded"))
+        assert game.state == "discarded"
+        click(page, "[data-act=new-game]")
+        assert until(page, "document.querySelector('#confirm').open")
+        click(page, "[data-f=confirm-yes]")
+        assert until(page, state_is("Lobby"))
+        new_pin = game.row["pin"]
+        assert until(page, f"document.querySelector('[data-f=link]').href.endsWith('pin={new_pin}')")
+
+        click(page, "[data-f=show-stage]", gesture=True)    # as a presenter's click (headless refuses full screen)
+        assert until(page, "!document.querySelector('#stage').hidden")
+        assert text(page, "[data-f=stage-pin]") == f"{new_pin[:3]} {new_pin[3:]}"
+        assert page.evaluate("document.querySelector('[data-f=qr-big] path').getAttribute('d').length") > 1000
+        seen = " ".join(page.evaluate("document.querySelector('#stage').innerText").split())     # what shows
+        assert seen == f"127.0.0.1:{url.rsplit(':', 1)[1]} PIN {new_pin[:3]} {new_pin[3:]} 0 players have joined Close"
+        page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))")
+        assert until(page, "document.querySelector('#stage').hidden")
+        assert page.evaluate("document.activeElement.dataset.f") == "show-stage"     # focus back on its button
+        assert page.problems() == refused, page.problems()
 
 
 def test_the_console_check_sees_a_csp_violation():

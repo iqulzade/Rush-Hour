@@ -22,7 +22,7 @@ from slowapi.errors import RateLimitExceeded
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
-from . import clock, config, schedule, security, streams
+from . import clock, config, qr, schedule, security, streams
 from .db import DB
 from .engine import Game, GameError
 from .ingest import Ingest
@@ -223,6 +223,15 @@ def create_app(settings=None, *, clock_us=None, background=True, guess_us=None):
     async def admin_discard():
         game.discard()
         return status()
+
+    @app.get("/api/admin/qr", dependencies=admin)
+    async def admin_qr(request: Request):
+        """The join link with the current PIN and its QR code, for the stage view: the public
+        name in service mode, this run's own address in a local run."""
+        base = f"https://{settings.public_host}" if settings.public_host else str(request.base_url)
+        link = qr.join_link(base, game.row["pin"])
+        return {"type": "qr", "game_id": game.game_id, "link": link, **qr.qr_code(link),
+                "server_time_us": game.now_us()}
 
     # ---- pages (security.SecurityHeaders gives them their own CSP) ----
 
