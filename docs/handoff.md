@@ -49,7 +49,7 @@ Don't push unless the user asks.
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
 | 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule left as it is | 63cfd07, 3c4e533 |
-| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 done, 6.2 next | 320ddc5; see section 3 |
+| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 and 6.2 done, 6.3 next | 320ddc5, 8eb2005; see section 3 |
 
 What runs where:
 
@@ -65,15 +65,16 @@ What runs where:
 - **Cloudflare:** cache rule `Rush Hour: never cache`; rate rule `Rush Hour flood` (400 requests
   per 10 s per IP). It does not list `/api/schedule` and `/api/starts`, by the user's decision
   (section 3); the expression with them is in `docs/setup.md`, section 4 B.2.
-- **Tests:** `python -m pytest` in `web-server/`: 2597 passed with the 6.1 tools (2571 with the
-  5.6 tools). Ten of them (`tests/test_js.py`) drive headless Chrome.
+- **Tests:** `python -m pytest` in `web-server/`: 2604 passed with the 6.2 fix (2597 with the
+  6.1 tools). Ten of them (`tests/test_js.py`) drive headless Chrome.
 
 ## 3. What comes next
 
 ### Step 5.6, online: done on 28 Nov
 
-Its plan is the current plan file (section 8). Both of its questions were answered yes: prove
-the rate rule with `--rate-rule`, and rehearse with two games.
+Its plan was approved on 28 Nov; the plan file now holds step 6's, so this section is 5.6's
+record. Both of its questions were answered yes: prove the rate rule with `--rate-rule`, and
+rehearse with two games.
 
 - **Tools (63cfd07):**
   - `check_online.py` checks that `/` and every file under `/static/` arrive byte for byte as
@@ -108,8 +109,9 @@ the rate rule with `--rate-rule`, and rehearse with two games.
 
 ### Step 6, tests: in progress
 
-Its plan, approved on 28 Nov, is the current plan file (section 8). Both of its questions were
-answered yes:
+Its plan, approved on 28 Nov, is the current plan file (section 8). Its "6.2 follow-up" (the
+tool's phones, the page's files) was approved the same day, with both questions answered yes.
+Both questions of the plan itself were answered yes:
 - job-agent's outage is a planned pause (`agent-pause.sh SECONDS DELAY`), because stopping NATS
   would stop the app too: its service depends on `nats-server`;
 - a runbook for the presenters goes in `docs/class.md`.
@@ -138,16 +140,47 @@ Sub-steps:
     - A, B and C all on schedule;
     - the heartbeat paused 22.9 s, with 0 duplicates;
     - A and B stamped 23 ms after their second at p99.
-- **6.2 Load.** First `check_stream.py lateness 1`. Then 10 games of 60 streaming phones
-  through Cloudflare (`--games 10 --players 60 --streams --arrive 30`, about 35 minutes, with no
-  SSH or deploy meanwhile), and `load_page.py` with 31 and 60 phones, with and without
-  `--charts`.
+- **6.2 Load: done on 28 Nov (8eb2005).** The command: `test_game.py --games 10 --players 60
+  --streams --arrive 30 --url https://rush.baysarb.com --public-dns --admin-url
+  http://127.0.0.1:8000`, about 26 minutes, with no SSH or deploy meanwhile.
+  - Before it, `check_stream.py lateness 1` found one A or B start over 100 ms in the hour: the
+    deploy's, at 509 ms. Without it, the slowest was 31 ms.
+  - **Games 15 to 24:** the math held in all 10. Q1 log == model, the recounts agreed, nothing
+    leaked, the scores were right, and C hit 16 of its 58 runs. But 2 of the 1200 phone streams
+    missed the Start or the Reveal.
+    - Most likely the tool's own gap. A TLS alert on an open connection comes through httpx as a
+      raw `ssl.SSLError`, and the recorder caught only `httpx.HTTPError`, so its task ended. A
+      browser connects again.
+    - Fixed in 8eb2005, with the plan's follow-up section: the phones connect again after any
+      error, each game prints "phone streams cut: ...", and a failing stream tells its story.
+  - **Games 25 to 34, the same command:** all checks passed.
+    - Q1 log == model in all 10; C hit 18 of its 57 runs (32 %); no phone stream was cut.
+    - The phones heard each change of state in 36 to 54 ms (median), p99 at most 107 ms.
+    - Answers took about 0.5 s (median), at most 0.8 s, with all 60 answering at once.
+  - **`load_page.py`** (every file byte for byte):
+
+    | phones in the same second | slowest phone |
+    |---|---|
+    | 31 (29 files, 0.27 MB each) | 9.3 s |
+    | 31 with the Live tab's charts (1.39 MB) | 11.1 s |
+    | 60 | 17.8 s |
+    | 60 with the charts | 21.1 s |
+
+    - The limit is about 100 requests a second, not the bytes. Without Cloudflare, 31 phones
+      took 6.8 s, and one file costs the app about 3.5 ms.
+    - The server has 2 cores at 1.8 GHz, and the test client shares them.
+  - **The user's decision (28 Nov):** the page's files stay as they are, and the speed is
+    judged at the classroom rehearsal. If it is slow then, there are two options: Cloudflare
+    keeps `/static/` (the biggest gain, but it reverses "never cache" and needs a purge at each
+    deploy), or the app serves the files from memory.
 - **6.3 Faults**, each one game:
   - the app's restart: the user ends the process;
   - the agent's pause: `ssh cron bash rush/agent-pause.sh 120 75` with the user's yes, then
     `--agent-outage`, then `check_stream.py starts` over the game;
   - Wi-Fi: the user's phone in airplane mode for about 30 s.
-- **6.4 Class.** `docs/class.md`, then the classroom rehearsal on a day the user picks.
+- **6.4 Class.** `docs/class.md`, then the classroom rehearsal on a day the user picks. The
+  runbook says to show the QR a minute or so before Start, so that the class doesn't load the
+  page in the same second.
 
 If a measurement shows a problem, show the numbers and propose; don't change the app on your
 own. Playwright would be a new dependency: ask first.
@@ -253,6 +286,8 @@ These are not in `CLAUDE.md`, and they stay in force.
   - Phones accept the PIN with a space ("123 456").
 - **The admin token** stays in the admin page's sessionStorage, never in a URL.
 - **Scoring and timing:** points reward accuracy; speed only breaks ties. The countdown is calm.
+- **Cloudflare caches nothing, the page's files included.** On 28 Nov the user decided to keep
+  it so, unless the classroom rehearsal shows slow loads (section 3, step 6.2).
 
 ## 7. Working on this machine
 

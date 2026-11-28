@@ -238,6 +238,19 @@ cookie (it asks on every load) and still refuses a forged cookie (401).
    - The tools (28 Nov): `test_game.py --streams --arrive --agent-outage`, `load_page.py` and
      `agent-pause.sh SECONDS DELAY`. A planned 20 s pause of job-agent, with no game, lost
      nothing: 94 starts in 3 minutes, each stored once, and the backlog sent within a second.
+   - The load (28 Nov): 10 games of 60 streaming phones through Cloudflare, arriving over 30 s
+     (games 25 to 34), passed every check.
+     - Q1 log == model in all 10; C hit 18 of its 57 runs (32 %), inside the 99 % range of a
+       third.
+     - The phones heard each change of state in 36 to 54 ms (median), p99 at most 107 ms.
+       Answers took about 0.5 s, with all 60 answering in the same second.
+     - The first 10 games (15 to 24) held the same, but 2 of their 1200 phone streams missed the
+       Start or the Reveal. Most likely the tool's own phones gave up after a TLS error, where a
+       browser connects again. Fixed in 8eb2005; none was cut in games 25 to 34.
+   - The page's files come through at about 100 requests a second on this server (2 cores at
+     1.8 GHz, the test client included). 31 phones that load the page in the same second have it
+     in 9.3 s, 60 in 17.8 s; a class that scans the QR over half a minute does not queue. Left as
+     it is (28 Nov), to be judged again at the classroom rehearsal.
 
 ## Sources
 
