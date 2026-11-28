@@ -1,7 +1,7 @@
 import { Board } from "/static/js/board.js";
 import { className, describeEvery, explain } from "/static/js/explain.js";
 import { lanesData, windowOf } from "/static/js/lanes.js";
-import { HIDDEN, meetingSeconds } from "/static/js/live.js";
+import { meetingSeconds, wheelOpen } from "/static/js/live.js";
 import { RINGS, Wheel, at, fade, secondOf } from "/static/js/wheel.js";
 import { eq, near, ok } from "./assert.js";
 
@@ -83,6 +83,8 @@ export const tests = [
     eq(w.counts().a, 0, "refused while hidden");
     eq(w.bridges.childElementCount, 0, "no bridges");
     eq(w.shutter.getAttribute("display"), "inline");
+    w.setBridges([6]);
+    eq(w.bridges.childElementCount, 0, "bridges refused while hidden");
     w.setHidden(false);
     eq(w.shutter.getAttribute("display"), "none");
   }],
@@ -154,12 +156,13 @@ export const tests = [
     ok(d.heavy.has("five-hour-test") && !d.heavy.has("health-check"), "heavy");
   }],
 
-  ["the bridges come from the revealed game's meetings, and the secret states match the server's", () => {
+  ["the bridges come from the revealed game's meetings, and the wheel opens only after a reveal", () => {
     const S = 1_795_809_606;                     // a second ending in ...06 of its minute
     eq(meetingSeconds({ meetings: [S, S + 12, S + 60, S + 72, S + 24] }), [6, 18, 30]);
     eq(meetingSeconds({ meetings: [] }), []);
     eq(meetingSeconds({}), []);
-    eq([...HIDDEN].sort(), ["guessing", "locked", "running"]);
+    eq(["lobby", "running", "guessing", "locked", "revealed", "discarded", null, undefined, "REVEALED"].map(wheelOpen),
+       [false, false, false, false, true, false, false, false, false]);
   }],
 
   ["three hours from an hour before now, kept inside the day", () => {

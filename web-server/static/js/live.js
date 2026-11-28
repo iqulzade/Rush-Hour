@@ -7,7 +7,12 @@ import { explain, renderExplain } from "./explain.js";
 import { Lanes } from "./lanes.js";
 import { Wheel } from "./wheel.js";
 
-export const HIDDEN = new Set(["running", "guessing", "locked"]);   // A, B, C secret (rule 4)
+/** Whether the wheel shows A, B and C: only once a game is revealed. The server keeps them
+    secret from Start to Reveal (rule 4); the page keeps them hidden before Start too, because a
+    minute of watching would show A and B starting together 5 times and give question 1 away. */
+export function wheelOpen(state) {
+  return state === "revealed";
+}
 
 /** The seconds of the minute (0-59) in which A and B started together in the revealed game,
     from /api/results: the data shows them, no constant in this page knows them. */
@@ -16,9 +21,9 @@ export function meetingSeconds(results) {
 }
 
 const CAPTION = {
-  visible: "Each start of A, B or C is stamped on its second as it happens and fades over one turn of the hand.",
-  hidden: "A, B and C are hidden until the reveal. They keep running on the server.",
-  revealed: "Red: the seconds in which A and B started together during the game.",
+  hidden: "A, B and C stay hidden until a game is revealed. They keep running on the server.",
+  open: "Each start of A, B or C is stamped on its second and fades over one turn of the hand. " +
+        "Red: the seconds in which A and B started together during the game.",
 };
 
 export class LiveTab {
@@ -26,6 +31,7 @@ export class LiveTab {
     Object.assign(this, { api, clock });
     const $ = (s) => document.querySelector(s);
     this.wheel = new Wheel($("#wheel"), { reducedMotion });
+    this.wheel.setHidden(true);                // until the state is known to be Revealed
     this.wheelDesc = $("#wheel-desc");
     this.caption = $("#wheel-caption");
     this.board = new Board($("#next-list"), $("#next-heavy"));
@@ -78,19 +84,19 @@ export class LiveTab {
   async setState(state) {
     if (state === this.state) return;
     this.state = state;
-    const hidden = HIDDEN.has(state);
-    this.wheel.setHidden(hidden);
-    this.caption.textContent = hidden ? CAPTION.hidden : state === "revealed" ? CAPTION.revealed : CAPTION.visible;
-    if (state === "revealed") {
-      try {
-        this.wheel.setBridges(meetingSeconds(await this.api.get("/api/results")));
-      } catch {
-        this.wheel.setBridges([]);
-      }
-    } else {
-      this.wheel.setBridges([]);
+    const open = wheelOpen(state);
+    this.wheel.setHidden(!open);
+    this.caption.textContent = open ? CAPTION.open : CAPTION.hidden;
+    if (!open) return;
+    let seconds = [];
+    try {
+      seconds = meetingSeconds(await this.api.get("/api/results"));
+    } catch {
+      // no bridges, the stamps still come
     }
-    if (!hidden && this.schedule) this.load().catch(() => {});    // the last minute's A, B, C again
+    if (this.state !== state) return;          // moved on while asking
+    this.wheel.setBridges(seconds);
+    if (this.schedule) this.load().catch(() => {});                // the last minute's A, B, C
   }
 
   pick(job) {
@@ -140,7 +146,7 @@ export class LiveTab {
       const { a, b, c } = this.wheel.counts();
       this.wheelDesc.textContent = `The last minute: A started ${a} times, B ${b} times, C ${c} times.`;
     } else {
-      this.wheelDesc.textContent = "A, B and C are hidden until the reveal.";
+      this.wheelDesc.textContent = "A, B and C stay hidden until a game is revealed.";
     }
   }
 }

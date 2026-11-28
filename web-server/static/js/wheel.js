@@ -1,7 +1,8 @@
 // The one-minute wheel: 60 seconds around a dial, A on the outer ring, B in the middle, C
 // inside. Each start of A, B or C is stamped onto its second as it arrives and fades over one
 // turn, so the dial always shows the last minute. A thin red hand sweeps with the server
-// clock. While the game is secret the rings are hatched and empty, and only the hand moves.
+// clock. While hidden (live.js: until a game is revealed) the rings are hatched and empty, and
+// only the hand moves.
 // After Reveal red bridges join A and B at the seconds where they met (from the results).
 
 const NS = "http://www.w3.org/2000/svg";
@@ -128,9 +129,11 @@ export class Wheel {
     }
   }
 
-  /** Red bridges between rings A and B at these seconds (after Reveal); [] removes them. */
+  /** Red bridges between rings A and B at these seconds (after Reveal); [] removes them. None
+      while hidden. */
   setBridges(seconds) {
     this.bridges.replaceChildren();
+    if (this.hidden) return;
     for (const s of seconds) {
       const [x1, y1] = at(s, RINGS.b - 6);
       const [x2, y2] = at(s, RINGS.a + 6);

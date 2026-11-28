@@ -125,22 +125,24 @@ Apache ECharts.
 | Today, all 17 jobs | 24 h lanes: scheduled ticks, real starts as dots, shared minutes shaded | live |
 | Next meetings | next five minutes where 2+ jobs start together, with countdowns | every second |
 | One job, explained | cron line, congruence t ≡ a (mod p), which jobs it meets by the gcd rule | on click |
-| Game jobs A, B, C | one-minute wheel | only before Start and after Reveal |
+| Game jobs A, B, C | one-minute wheel | only after Reveal |
 
-During a game the A, B, C lanes read "hidden during the game"; the server sends none
-of their events. Charts: title states the point, no gridlines, values on bars, gray
+The server keeps A, B, C secret from Start to Reveal (rule 4): it sends none of their
+events. The page goes further and shows them only after a reveal, because a minute of
+watching the wheel in Lobby would show A and B starting together 5 times and give
+question 1 away. Until then the wheel is hatched: "hidden until a game is revealed". Charts: title states the point, no gridlines, values on bars, gray
 for shared minutes, red only when a heavy job is involved.
 
 ## Game tab
 
-| State | Ends by | Students can | A, B, C in Live tab |
+| State | Ends by | Students can | A, B, C: server sends / page shows |
 |---|---|---|---|
-| Lobby | admin Start | join with the PIN | visible |
-| Running | admin Stop, without warning | join, watch Live tab | hidden |
-| Guessing | 60 s deadline | answer both questions once | hidden |
-| Locked | admin Reveal, once counts are final | wait | hidden |
-| Revealed | admin New game | see results, charts, leaderboard | visible, window marked |
-| Discarded | admin New game | see that the game ended without results | visible |
+| Lobby | admin Start | join with the PIN | sent / hidden |
+| Running | admin Stop, without warning | join, watch Live tab | not sent |
+| Guessing | 60 s deadline | answer both questions once | not sent |
+| Locked | admin Reveal, once counts are final | wait | not sent |
+| Revealed | admin New game | see results, charts, leaderboard | sent / shown, meetings marked |
+| Discarded | admin New game | see that the game ended without results | sent / hidden |
 
 Any game before Revealed can be discarded by the admin, for example when job-agent is
 down after Stop and the counts can never become final.

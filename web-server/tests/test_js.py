@@ -3,9 +3,11 @@ Edge prints nothing on 10.13.2.3), headless, on 127.0.0.1 only, driven through i
 protocol (tests/cdp.py) with a throwaway profile. Skipped without either browser.
 
 1. tests/js/run.html runs the modules' tests.
-2. The Live tab, with a day of data, renders under its CSP (ECharts included) as a phone sees
-   it, with nothing in the console.
-3. While a game runs the wheel is shuttered and shows no start of A, B or C.
+2. The Live tab, with a day of data and a revealed game, renders under its CSP (ECharts
+   included) as a phone sees it, with nothing in the console: the wheel shows the last minute
+   of A, B and C and the seconds in which they met during the game.
+3. Before a reveal (Lobby, a running game, a discarded one) the wheel is shuttered and shows no
+   start of A, B or C, although the server sends them in Lobby.
 4. The console check is not blind: it reports a CSP violation."""
 
 import contextlib
@@ -26,8 +28,7 @@ from app.main import STATIC, create_app
 
 pytestmark = pytest.mark.skipif(cdp.BROWSER is None, reason="needs Chrome or Edge")
 JS_TESTS = Path(__file__).resolve().parent / "js"
-LIVE_READY = ("document.querySelectorAll('#wheel .stamp').length > 0"
-              " && document.querySelectorAll('#next-list li').length === 5 && !!document.querySelector('#lanes canvas')")
+LIVE_READY = ("document.querySelectorAll('#next-list li').length === 5 && !!document.querySelector('#lanes canvas')")
 
 
 class Files(http.server.SimpleHTTPRequestHandler):
@@ -88,17 +89,42 @@ def browser():
         session.close()
 
 
+class PastClock:
+    """The real clock (the page mixes server times from answers and stream messages), which a
+    test may set back for a while to play a game in the past."""
+
+    def __init__(self):
+        self.back_us = 0
+
+    def __call__(self):
+        return time.time_ns() // 1000 - self.back_us
+
+
+def reveal_a_game_played_in_the_past(app):
+    """Start 200 s ago, Stop 130 s ago, Locked 60 s ago, revealed now."""
+    game = app.state.game
+    clock = game.now_us
+    for back_s, step in ((200, game.start), (130, game.stop), (60, game.lock_if_due)):
+        clock.back_us = back_s * US
+        if step == game.start:
+            ready(game)
+        step()
+    game.set_watermark(game.row["stop_us"] + 2 * US)
+    clock.back_us = 0
+    game.reveal()
+    return game
+
+
 @pytest.fixture
 def day_app(settings):
-    """An app on the real clock (the page mixes server times from answers and stream messages)
-    with today's starts of the 17 jobs and the last minute of A, B and C."""
-    app = create_app(settings, background=False)
+    """An app with today's starts of the 17 jobs and A, B and C of the last 210 s."""
+    app = create_app(settings, clock_us=PastClock(), background=False)
     now = time.time_ns() // 1000
     day = schedule.today(now)
     seq = iter(range(1, 10**6))
     rows = [start_msg(j["job"], day["day_start_us"] + m * 60 * US + 1_000_000, kind="project", seq=next(seq))
             for j in day["jobs"] for m in j["today"] if day["day_start_us"] + (m * 60 + 1) * US < now]
-    for s in range(now // US - 55, now // US):
+    for s in range(now // US - 210, now // US):
         for job, due in (("a", s % 4 == 2), ("b", s % 6 == 0), ("c", s % 10 == 3)):
             if due:
                 rows.append(start_msg(job, s * US + 3_000, seq=next(seq)))
@@ -117,24 +143,33 @@ def test_the_modules_pass_their_tests_in_a_browser():
 
 
 def test_the_live_tab_renders_under_its_csp_as_a_phone_sees_it(day_app):
+    q1 = reveal_a_game_played_in_the_past(day_app).results()["q1"]
+    assert q1["log"] == q1["model"] > 0                          # model count == log count
     with serving(day_app) as url, browser() as page:
-        assert page.open(f"{url}/", cdp.PHONE, LIVE_READY), page.problems()
+        assert page.open(f"{url}/", cdp.PHONE, LIVE_READY + " && document.querySelectorAll('#wheel .bridge').length > 0"), page.problems()
         assert page.evaluate("document.querySelectorAll('#wheel .stamp').length") >= 20      # A, B, C of the last minute
+        assert page.evaluate("document.querySelectorAll('#wheel .bridge').length") == 5     # A and B meet at 6, 18, 30, 42, 54
+        assert "Red: the seconds" in page.evaluate("document.getElementById('wheel-caption').textContent")
         assert page.evaluate("document.documentElement.scrollWidth") <= 390                  # nothing wider than the phone
         assert page.evaluate("document.querySelector('.dot').dataset.conn") == "live"
         assert not page.problems(), page.problems()
 
 
-def test_while_the_game_runs_the_wheel_is_shuttered_and_empty(day_app):
+@pytest.mark.parametrize("state", ["lobby", "running", "discarded"])
+def test_before_a_reveal_the_wheel_is_shuttered_and_empty(day_app, state):
     game = day_app.state.game
-    ready(game)
-    game.start()
+    if state != "lobby":
+        ready(game)
+        game.start()
+    if state == "discarded":
+        game.discard()
+    assert game.state == state
     with serving(day_app) as url, browser() as page:
-        assert page.open(f"{url}/", cdp.PHONE, "document.querySelectorAll('#next-list li').length === 5"
+        assert page.open(f"{url}/", cdp.PHONE, LIVE_READY + " && document.querySelector('.dot').dataset.conn === 'live'"
                                                " && document.querySelector('#wheel').classList.contains('is-hidden')")
         time.sleep(1)
-        assert page.evaluate("document.querySelectorAll('#wheel .stamp').length") == 0
-        assert "hidden until the reveal" in page.evaluate("document.getElementById('wheel-caption').textContent")
+        assert page.evaluate("document.querySelectorAll('#wheel .stamp, #wheel .bridge').length") == 0
+        assert "hidden until a game is revealed" in page.evaluate("document.getElementById('wheel-caption').textContent")
         assert not page.problems(), page.problems()
 
 
