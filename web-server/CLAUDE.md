@@ -145,6 +145,10 @@ would show when they start).
   `C:\rush-app` and `C:\nats`; the registry keys, with the secrets, only the first two
   (`deploy/service-lock.ps1`; `tests/test_service_lock.py` tries the folder rules).
   Set an owner only before the rules: Windows then drops every OWNER RIGHTS entry.
+- After a crash Windows starts the app again in 1 s, 1 s, then 30 s (`web.ps1` sets this on
+  every run). Crash test on 28 Nov, process ended while Running: back 3.5 s after its last
+  answer, the same game and players, Q1 exact. With the old 5 s wait and files unread for days
+  it took 11.2 s (5.1 s wait, 1.1 s WinSW, 4.8 s Python); expect about 7 s from a cold start.
 - `deploy/tunnel.ps1` (the user, as administrator; clicks in `docs/setup.md`) installs
   `rush-tunnel` from `deploy/tunnel.yml`. It is Manual: start it only for tests,
   rehearsals and class. Never touch the other project's service `Cloudflared`.
