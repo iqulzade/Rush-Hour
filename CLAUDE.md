@@ -46,6 +46,7 @@ that ends each step.
 CLAUDE.md                 this file
 docs/architecture.md      the design: patterns, servers, states, rules, build plan
 docs/handoff.md           where the work stands, what is next, how the user works
+docs/class.md             the team's runbook for running the game in class (1 Dec, 11:00)
 web-server/               runs on 10.13.2.3 (Windows)      -> see web-server/CLAUDE.md
 cron-server/              runs on 10.13.2.4 (Linux)         -> see cron-server/CLAUDE.md
   units/                  systemd user units (game timers, job-agent)

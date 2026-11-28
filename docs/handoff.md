@@ -217,15 +217,25 @@ Sub-steps:
     - All checks passed, and both of the phone's answers arrived: 31 and 26 answers, the
       script's 30 and 25 plus the phone's.
     - The user: the phone caught up in a few seconds, with no error and no reload.
-- **6.4 Class.** `docs/class.md`, then the classroom rehearsal on a day the user picks. The
-  runbook says to show the QR a minute or so before Start, so that the class doesn't load the
-  page in the same second.
+- **6.4 Class.** The team presents on **1 December at 11:00** (+04).
+  - **The runbook, `docs/class.md`:** written on 28 Nov, for the team.
+    - It covers the checks before class, each game step by step, a table of what goes wrong and
+      what to do, the rules during a game, and after class.
+    - It says to show the QR a minute or two before Start, so that the class doesn't load the
+      page in the same second.
+    - Its texts quote the admin page and the phones word for word; keep them in step if those
+      change.
+  - **Next:** the classroom rehearsal with real phones, following the runbook, on a day before
+    1 Dec that the user picks.
 
 If a measurement shows a problem, show the numbers and propose; don't change the app on your
 own. Playwright would be a new dependency: ask first.
 
 ### At the end of the project
 
+- After the presentation, delete the players' nicknames and answers, as `docs/architecture.md`
+  promises ("deleted after the presentation"). No tool does it yet. The service's database is in
+  `C:\rush-app`, which only administrators can open, so plan it with the user.
 - Delete the `presentation/` folder (the user's slide draft), after the user confirms.
 - `shared/team5_model.py` mentions a `team5_log.py` that compares the report's model with the
   server log. It was never added to `shared/` and nothing needs it so far. Ask the user before
