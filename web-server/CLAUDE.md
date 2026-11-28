@@ -69,6 +69,7 @@ web-server/
   tools/           run_app.py (dev run), test_game.py (full test games),
                    check_stream.py (diagnosis: reads JOBS, see rule 7),
                    check_online.py (the site as seen from the internet; no secrets),
+                   load_page.py (a class loading the page's files at once; no secrets),
                    public_dns.py (the online checks' public name lookup),
                    make_dev_secrets.py (the user runs it once)
   tests/           pytest; tests/js/ holds the modules' tests. tests/test_js.py runs them and the
@@ -206,7 +207,11 @@ would show when they start).
   service has port 8000).
 - Test games against the running app: `.venv\Scripts\python tools\test_game.py --games 3`
   (the service: add `--public-host rush.baysarb.com`; a rehearsal with real phones that join by
-  the stage view's QR: add `--phones 1`, and the game waits in Lobby until they are in)
+  the stage view's QR: add `--phones 1`, and the game waits in Lobby until they are in). A
+  class's load: `--players 60 --streams --arrive 30` (every player behaves like the page on a
+  phone). A job-agent pause in a game: plan it first with `cron-server/agent-pause.sh SECONDS
+  DELAY` (the user says yes), then add `--agent-outage`.
+- The page's files for a class: `.venv\Scripts\python tools\load_page.py --phones 31 [--charts]`
 - Starts stored once and on schedule: `.venv\Scripts\python tools\check_stream.py starts FROM TO`;
   how late A and B were stamped: `.venv\Scripts\python tools\check_stream.py lateness [HOURS]`
 - The site through the internet (tunnel running, no game):

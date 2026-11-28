@@ -49,7 +49,7 @@ Don't push unless the user asks.
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
 | 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule left as it is | 63cfd07, 3c4e533 |
-| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | later | |
+| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 tools | see section 3 |
 
 What runs where:
 
@@ -104,16 +104,36 @@ the rate rule with `--rate-rule`, and rehearse with two games.
 - **For class:** after joining, close the stage view with Esc to see the game's state. Stop the
   tunnel after tests: `Stop-Service rush-tunnel`.
 
-### Step 6, tests (plan mode first)
+### Step 6, tests: in progress
 
-From `docs/architecture.md`:
-- 10 full games, with Q1 model == log every time and C hitting about a third of its runs;
-- 60 simulated players (twice the class, from one address);
-- restart the app, and stop job-agent, in the middle of a game;
-- drop Wi-Fi on a phone;
-- one classroom rehearsal with real phones.
+Its plan, approved on 28 Nov, is the current plan file (section 8). Both of its questions were
+answered yes:
+- job-agent's outage is a planned pause (`agent-pause.sh SECONDS DELAY`), because stopping NATS
+  would stop the app too: its service depends on `nats-server`;
+- a runbook for the presenters goes in `docs/class.md`.
 
-Playwright would be a new dependency: ask first.
+Sub-steps:
+- **6.1 Tools.**
+  - `test_game.py` gets `--streams` (players behave like the page on a phone), `--arrive`,
+    `--agent-outage`, the phones' checks after a restart, and a closing table with two checks:
+    Q1 == model in every game, and C hits inside the 99 % range of a third (11 to 30 of 60).
+  - `agent-pause.sh` gets its later mode.
+  - New: `tools/load_page.py`.
+  - Then: deploy `agent-pause.sh` (`cron.ps1`, the user says yes), and try one pause with no
+    game, checking that every start comes once.
+- **6.2 Load.** First `check_stream.py lateness 1`. Then 10 games of 60 streaming phones
+  through Cloudflare (`--games 10 --players 60 --streams --arrive 30`, about 35 minutes, with no
+  SSH or deploy meanwhile), and `load_page.py` with 31 and 60 phones, with and without
+  `--charts`.
+- **6.3 Faults**, each one game:
+  - the app's restart: the user ends the process;
+  - the agent's pause: `ssh cron bash rush/agent-pause.sh 120 75` with the user's yes, then
+    `--agent-outage`, then `check_stream.py starts` over the game;
+  - Wi-Fi: the user's phone in airplane mode for about 30 s.
+- **6.4 Class.** `docs/class.md`, then the classroom rehearsal on a day the user picks.
+
+If a measurement shows a problem, show the numbers and propose; don't change the app on your
+own. Playwright would be a new dependency: ask first.
 
 ### At the end of the project
 
@@ -265,7 +285,7 @@ These are not in `CLAUDE.md`, and they stay in force.
   `MEMORY.md`.
 - **The approved plans:**
   - step 5 (the pages): `%USERPROFILE%\.claude\plans\step-5-pages-approved.md`;
-  - step 5.6, the current one:
+  - step 6, the current one (5.6's is recorded in section 3):
     `%USERPROFILE%\.claude\plans\jolly-humming-quilt-of-bbeefb36-07d7-4702-8d63-6af9446008b1.md`.
 - **The earlier session's transcript:** `bbeefb36-07d7-4702-8d63-6af9446008b1.jsonl` in the same
   projects folder. It is 57 MB, and grep with context is too slow on it: search it with a short

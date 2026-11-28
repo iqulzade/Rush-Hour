@@ -3,15 +3,20 @@ names are looked up at a public DNS server."""
 
 import asyncio
 import itertools
+import math
 import socket
 import struct
 import sys
+from fractions import Fraction
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
+import load_page
 import public_dns
 import test_game as tool
+from check_online import Report
 
 
 @pytest.mark.parametrize("args", [
@@ -210,3 +215,196 @@ def test_without_the_phones_the_game_is_discarded_so_a_new_run_starts_anew(monke
     with pytest.raises(SystemExit, match="the game was discarded"):
         asyncio.run(tool.wait_for_phones(lobby, 30, 1, 7, "048213", tool.Report()))
     assert lobby.posted == ["/api/admin/discard"]
+
+
+# ---- test_game: a class's load (build step 6) --------------------------------------------------
+
+def test_a_phone_waits_as_the_page_does(monkeypatch):
+    monkeypatch.setattr(tool.random, "random", lambda: 0.0)
+    assert [tool.retry_delay(a) for a in (0, 3, 9)] == [1, 1, 1]
+    monkeypatch.setattr(tool.random, "random", lambda: 1.0)
+    assert [tool.retry_delay(a) for a in (0, 1, 2, 3, 4, 50)] == [2, 4, 8, 16, 30, 30]     # net.js
+
+
+def test_the_recorder_waits_longer_after_each_failed_try():
+    tries, waits = [], []
+
+    async def answer(request):
+        tries.append(request.url.path)
+        if len(tries) <= 2:
+            return httpx.Response(503)                       # still starting
+        return httpx.Response(200, content=b'id: run-1\nevent: state\ndata: {"n": 1}\n\n')
+
+    async def scenario():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="http://rush.test")
+        recorder = tool.Recorder(client, "/stream/game", wait=lambda attempt: waits.append(attempt) or 0.01)
+        task = asyncio.create_task(recorder.run())
+        await asyncio.sleep(0.3)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return recorder
+
+    recorder = asyncio.run(scenario())
+    assert waits[:4] == [0, 1, 0, 0]                         # longer after each failure, from 0 once in
+    assert recorder.connects >= 2 and len(recorder.connected_at) == recorder.connects
+    assert len(recorder.at_us) == len(recorder.msgs) and recorder.msgs[0] == ("state", {"n": 1})
+
+
+def test_a_phone_opens_the_page_as_the_page_does():
+    asked = []
+
+    def answer(request):
+        asked.append(request.url.path)
+        if request.url.path.startswith("/stream/"):
+            return httpx.Response(200, content=b'event: snapshot\ndata: {"type": "snapshot"}\n\n')
+        return httpx.Response(200, json={})
+
+    async def scenario():
+        phone = tool.Phone(SimpleNamespace(url="http://rush.test", public_host=None), "p01")
+        await phone.http.aclose()
+        phone.http = httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="http://rush.test")
+        for recorder in phone.streams.values():
+            recorder.client = phone.http
+        await phone.open_page()
+        await asyncio.sleep(0.2)
+        await phone.close()
+        return phone
+
+    phone = asyncio.run(scenario())
+    assert phone.opened == [200] * 4 and phone.opened_ms is not None
+    assert phone.listening                                   # both streams had sent a message
+    assert set(asked) == set(tool.PAGE_DATA) | {"/stream/live", "/stream/game"}
+    assert all(task.done() for task in phone.tasks)
+
+
+def recorded(msgs):
+    recorder = tool.Recorder(None, "/stream/game")
+    recorder.msgs, recorder.at_us = msgs, [m[1].get("server_time_us", 0) + 4 for m in msgs]
+    return recorder
+
+
+GAME = [("state", {"state": "lobby", "game_id": 7, "server_time_us": 1}),
+        ("state", {"state": "running", "game_id": 7, "server_time_us": 10}),
+        ("players", {"type": "players", "players": 3, "server_time_us": 12}),
+        ("state", {"state": "revealed", "game_id": 7, "server_time_us": 20})]
+
+
+def test_each_phone_stream_must_carry_start_and_reveal_and_no_secret():
+    assert tool.stream_problem(recorded(GAME), 7) is None
+    assert tool.state_delays_us(recorded(GAME), 7) == [4, 4, 4]               # the state messages only
+    assert tool.stream_problem(recorded(GAME[:2]), 7) == "no Start or no Reveal"
+    assert tool.stream_problem(recorded(GAME), 8) == "no Start or no Reveal"    # another game's
+    leak = ("event", {"type": "event", "kind": "game", "job": "a", "server_time_us": 15})
+    assert tool.stream_problem(recorded(GAME[:3] + [leak] + GAME[3:]), 7) == "between them: an event of job a"
+
+
+def test_a_stream_that_opens_late_learns_the_state_from_its_snapshot():
+    snapshot = ("snapshot", {"type": "snapshot", "channel": "game",
+                             "state": {"state": "running", "game_id": 7}, "server_time_us": 11})
+    assert tool.stream_problem(recorded([snapshot] + GAME[2:]), 7) is None
+    secret = ("snapshot", {"type": "snapshot", "channel": "live", "state": {"state": "running", "game_id": 7},
+                           "events": [{"type": "event", "kind": "game", "job": "b"}], "server_time_us": 11})
+    assert tool.stream_problem(recorded([secret] + GAME[2:]), 7) == "between them: an event of job b"
+
+
+def admin_status(alive=True, final=False, reveal=False, state="locked"):
+    return {"state": state, "ingest": {"alive": alive}, "counts_final": final, "can": {"reveal": reveal},
+            "start_refused": None, "warning": None if final else "counts not final: ..."}
+
+
+class Admin:
+    """Admin calls that answer from a list of statuses, one per call (the last repeats), and keep
+    the POSTs; Reveal is refused."""
+
+    def __init__(self, statuses):
+        self.statuses, self.posted = list(statuses), []
+
+    async def get(self, path):
+        status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        return httpx.Response(200, json=status)
+
+    async def post(self, path):
+        self.posted.append(path)
+        return httpx.Response(409 if path.endswith("/reveal") else 200, json={})
+
+
+def test_stop_waits_until_job_agent_is_down():
+    assert asyncio.run(tool.agent_down(Admin([admin_status(), admin_status(), admin_status(alive=False)]), 5))
+    assert not asyncio.run(tool.agent_down(Admin([admin_status()]), 0.6))
+
+
+def test_after_the_pause_reveal_waits_for_the_counts():
+    admin = Admin([admin_status(alive=False), admin_status(alive=False), admin_status(),
+                   admin_status(final=True, reveal=True)])
+    rep, refused = tool.Report(), []
+    asyncio.run(tool.after_outage(admin, rep, refused))
+    assert rep.failures == 0 and admin.posted == ["/api/admin/reveal"]
+    assert refused == [("Reveal while the counts are not final", 409, 409)]
+
+
+@pytest.mark.parametrize("statuses", [
+    [admin_status(final=True, reveal=True)],                                   # the pause ended too early
+    [admin_status(alive=False, reveal=True), admin_status(final=True, reveal=True)],   # Reveal offered early
+])
+def test_a_pause_that_does_not_hold_the_counts_back_fails(statuses):
+    rep = tool.Report()
+    asyncio.run(tool.after_outage(Admin(statuses), rep, []))
+    assert rep.failures == 1
+
+
+def test_the_range_of_a_third_holds_99_percent():
+    lo, hi = tool.third_range(60)
+    assert (lo, hi) == (11, 30)
+    p = Fraction(1, 3)
+    chance = [math.comb(60, k) * p ** k * (1 - p) ** (60 - k) for k in range(61)]
+    below, above = sum(chance[:lo]), sum(chance[hi + 1:])
+    assert below <= Fraction(1, 200) < below + chance[lo]
+    assert above <= Fraction(1, 200) < above + chance[hi]
+    assert tool.third_range(0) == (0, 0)
+
+
+def test_the_run_closes_with_two_checks_over_its_games(capsys):
+    games = [{"game": g, "seconds": 60, "q1_model": 5, "q1_log": 5, "c_runs": 6, "c_hits": 2, "q2_expected": 2.0}
+             for g in range(10)]
+    rep = tool.Report()
+    tool.summary(games, rep)
+    assert rep.failures == 0 and "C hit 20 of its 60 runs (33%)" in capsys.readouterr().out
+    games[3]["q1_log"] = 4
+    for g in games[:5]:
+        g["c_hits"] = 6                                                 # 40 of 60: far too many
+    rep = tool.Report()
+    tool.summary(games, rep)
+    out = capsys.readouterr().out
+    assert rep.failures == 2 and "FAIL  Q1: log == model" in out and "FAIL  C hit 40 of its 60" in out
+
+
+# ---- load_page: the page's files for a class ----------------------------------------------------
+
+def test_a_phone_loads_echarts_only_for_the_live_tab():
+    files = [("/", b""), ("/static/vendor/echarts-6.1.0.min.js", b""), ("/static/fonts/caladea-OFL.txt", b""),
+             ("/static/js/app.js", b"")]
+    assert [p for p, _ in load_page.phone_files(files, charts=False)] == ["/", "/static/js/app.js"]
+    assert [p for p, _ in load_page.phone_files(files, charts=True)] == ["/", "/static/vendor/echarts-6.1.0.min.js",
+                                                                       "/static/js/app.js"]
+
+
+def test_load_page_sees_every_file_byte_for_byte(capsys):
+    files = [("/", b"<!doctype html>"), ("/static/js/app.js", b"x" * 1000), ("/static/fonts/f.woff2", bytes(range(256)))]
+    served = dict(files)
+
+    def answer(request):
+        body = served.get(request.url.path)
+        return httpx.Response(200, content=body) if body is not None else httpx.Response(404)
+
+    def phone():
+        return httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="https://rush.test")
+
+    rep = Report()
+    asyncio.run(load_page.load(5, files, phone, rep))
+    assert rep.failures == 0, capsys.readouterr().out
+    served["/static/js/app.js"] = b"x" * 999                            # changed on the way
+    del served["/static/fonts/f.woff2"]                                 # missing
+    rep = Report()
+    asyncio.run(load_page.load(5, files, phone, rep))
+    out = capsys.readouterr().out
+    assert rep.failures == 1 and "not the committed bytes" in out and "404" in out

@@ -94,6 +94,12 @@ has linger enabled (user units run without a login).
   after a change. It also lists the sha256 of every deployed file (never `state/` or the
   venv): after a deploy, compare them with `git ls-files cron-server | xargs sha256sum`.
 - `setup-root.sh` is for the user to run once as root. Never run or deploy it.
+- `agent-pause.sh SECONDS [DELAY]` (a test helper) stops job-agent for SECONDS: at once,
+  waiting in the session (step 3), or after DELAY by a one-off timer of deploy's own systemd
+  (`rush-agent-pause`). The later mode returns at once, so a pause can come in the middle of a
+  game with nobody logged in (step 6: `ssh cron bash rush/agent-pause.sh 120 75`, then
+  `test_game.py --agent-outage`). Run it only with the user's yes, and never from Start to
+  Reveal.
 
 ## Line endings
 
