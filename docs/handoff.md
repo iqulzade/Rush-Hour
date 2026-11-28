@@ -48,84 +48,60 @@ Don't push unless the user asks.
 | 5.3 Live tab: wheel, next rush hours, lanes, one job explained | done | 91fa4e8, 9565aa6 |
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
-| 5.6 Online: deploy, rate rule, `check_online.py` for the pages, rehearsal | **in progress**: tools done | see section 3 |
+| 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule is the user's decision | 63cfd07, 3c4e533 |
 | 6 Tests: 10 games, 60 players, faults, classroom rehearsal | later | |
 
 What runs where:
 
-- **rush-app service:** commit 9565aa6 (deployed by the user on 28 Nov; all checks passed). The
-  Game tab (94447b8) and the admin page (d8c12be) are committed but **not deployed**. The
-  deployed commit is in `C:\rush-app\COMMIT`; only administrators can read it, and `web.ps1`
-  prints it.
+- **rush-app service:** commit 3c4e533, everything of step 5, deployed by the user on 28 Nov
+  with all checks passed. The deployed commit is in `C:\rush-app\COMMIT`; only administrators
+  can read it, and `web.ps1` prints it. Later commits that touch only docs need no deploy.
 - **10.13.2.4:** job-agent and the timers as of 07dbf0f (deployed 25 Nov 21:09). Two later
   commits touch `cron-server/`, but only its `CLAUDE.md` and `setup-root.sh` (the user's root
   script). `ssh cron rush-status` lists the sha256 of every deployed file.
 - **Tunnel:** `rush-tunnel` is installed, Manual, normally stopped.
 - **Cloudflare:** cache rule `Rush Hour: never cache`; rate rule `Rush Hour flood` (400 requests
-  per 10 s per IP). The rule still lacks `/api/schedule` and `/api/starts`: the full expression
-  is in `docs/setup.md`, section 4 B.2.
+  per 10 s per IP). The rule still lacks `/api/schedule` and `/api/starts`, by the user's choice
+  so far (section 3); the full expression is in `docs/setup.md`, section 4 B.2.
 - **Tests:** `python -m pytest` in `web-server/`: 2571 passed with the 5.6 tools (2557 at
   d8c12be). Ten of them (`tests/test_js.py`) drive headless Chrome.
 
 ## 3. What comes next
 
-### Step 5.6, online
+### Step 5.6, online: done on 28 Nov
 
-It is the last part of the approved step 5 plan. Its own plan, approved on 28 Nov, is the
-current plan file (section 8). Both questions in it were answered yes: prove the rate rule with
-`--rate-rule`, and rehearse with two games.
+Its plan is the current plan file (section 8). Both of its questions were answered yes: prove
+the rate rule with `--rate-rule`, and rehearse with two games.
 
-**Done:** the tools, committed as "Online checks for the pages, and a test game that waits for
-a phone (build step 5.6)".
-- `tools/check_online.py`:
-  - checks that `/` and every file under `/static/` arrive byte for byte as `web.ps1` ships
-    HEAD, with their types and the page's policy;
-  - covers the admin page in its admin checks;
-  - has `--rate-rule`.
-- `tools/test_game.py --phones N` waits in Lobby until N real phones have joined.
-- One trap: `git archive` gives the text files CRLF here (core.autocrlf), while the working tree
-  has LF. So the online check compares with the archive, not with the working tree.
-- Before the deploy, `check_online.py --local` duly failed: the service's `index.html` and
-  files were those of 9565aa6.
-
-**28 Nov, done:** steps 1 to 5 below.
-- The user deployed 63cfd07 and started the tunnel. `check_online.py` passed every check, with
-  `--local` and through Cloudflare.
-- Game 1, by hand: everything held. The phone's countdown and the admin page's differ by under
-  0.2 s, and the user wants no change there.
-- The rate rule is not edited yet. The user asked why: it is the flood guard, not a capacity
-  limit, and Cloudflare counts only the paths it lists. Their decision is open.
-- Game 2, first try: the phone was not in time, so the script discarded game 10, as designed.
-  It showed a gap: a QR scanned into a page that is still open changes only the address after
-  "#", and the PIN did not reach the form. Fixed in the next commit (`GameTab.takePin`); the
-  browser test now scans a new game's QR into an open page.
-
-**Then:** the user deploys again and reloads the page on the phone once, so that it runs the new
-code. Then game 2 again (step 6), the rate rule (7, if the user edits it) and the tunnel (8).
-
-**The whole order:**
-1. **The user** runs `powershell -File deploy\web.ps1` as administrator, from the repo root.
-   It refuses while there are uncommitted or untracked files, or while a game is running.
-2. **Claude** runs `check_online.py --local`: every check must pass now.
-3. **The user** edits the rate rule to the expression in `docs/setup.md` 4 B.2, then runs
-   `Start-Service rush-tunnel`.
-4. **Claude** runs `check_online.py` through Cloudflare (about 3 minutes, no game).
-5. **Rehearsal game 1, by hand.** The user runs it from the admin page, with their phone joining
-   by the stage view's QR. Check:
-   - the PIN is filled in, and the address bar loses it;
-   - the screen stays on;
-   - the wheel stays shuttered;
-   - after Stop the phone switches to the Game tab, and its countdown matches the admin page;
-   - at Reveal, Q1's model equals the log.
-6. **Rehearsal game 2.** Claude runs
-   `web-server\.venv\Scripts\python web-server\tools\test_game.py --url https://rush.baysarb.com --public-dns --admin-url http://127.0.0.1:8000 --phones 1`,
-   and the user's phone joins by the QR. Locked during Running and woken after Stop, the phone
-   must catch up. The script must end with "All checks passed."
-7. **Claude** runs `check_online.py --rate-rule`, last and with no game: Cloudflare must refuse
-   the requests, and the block must end after 10 s.
-8. **The user** runs `Stop-Service rush-tunnel`. Then record the results here, and commit.
-
-No real phone has scanned the QR yet; the rehearsal is the first time.
+- **Tools (63cfd07):**
+  - `check_online.py` checks that `/` and every file under `/static/` arrive byte for byte as
+    `web.ps1` ships HEAD, with their types and the page's policy. Its admin checks cover the
+    admin page, and `--rate-rule` proves the rule.
+  - `test_game.py --phones N` waits in Lobby for N real phones.
+  - A trap: `git archive` gives the text files CRLF here (core.autocrlf), while the working tree
+    has LF. So the check compares with the archive. Before the deploy it duly failed: the
+    service still had 9565aa6's files.
+- **Checks:** `check_online.py` passed every check, with `--local` and through Cloudflare.
+  Cloudflare changes no byte of the page and caches nothing.
+- **Game 1, by hand** (admin page and the user's phone): everything held. The phone's countdown
+  and the admin page's differ by under 0.2 s, and the user wants no change there.
+- **Game 2, with 30 simulated players and the phone, through Cloudflare:**
+  - Try 1: the phone was not in time, so the script discarded game 10, as designed. It showed a
+    gap: a QR scanned into a page that is still open changes only the address after "#", and
+    the PIN did not reach the form. Fixed in 3c4e533 (`GameTab.takePin`); the browser test now
+    scans a new game's QR into an open page. Deployed.
+  - Try 2, game 11: all checks passed. The phone was woken only after Reveal, though: the stage
+    view covers the admin page's state. Close it with Esc after joining.
+  - Try 3, game 12: all checks passed (Q1 5 == 5, a recount from the stream equal, nothing
+    leaked, the scores right). The phone, locked during Running and woken in Guessing, answered
+    both questions: 31 and 26 answers, the script's 30 and 25 plus the phone's.
+- **Open: the rate rule.** The user asked why to add `/api/schedule` and `/api/starts`. The
+  answer: it is the flood guard, not a capacity limit. Cloudflare counts only the paths it
+  lists, and `/api/schedule` costs the app about 40 ms a call. Without them, only the app's own
+  limit holds (1200 per minute per address and route). If the user edits it, run
+  `check_online.py --rate-rule` once, with no game.
+- **For class:** after joining, close the stage view with Esc to see the game's state. Stop the
+  tunnel after tests: `Stop-Service rush-tunnel`.
 
 ### Step 6, tests (plan mode first)
 
