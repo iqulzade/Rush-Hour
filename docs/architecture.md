@@ -22,9 +22,11 @@ Version of 2026-11-23. The web server (10.13.2.3) is Windows Server; the cron se
  │      │                 SQLite (WAL)                               │
  └──────┼───────────────────────────────────────────────────────────┘
         │ HTTPS
-   Cloudflare (Access on admin, 1 rate-limit rule)
-     ├── student phones: Live tab, Game tab (QR + PIN)
-     └── team admin page: Start, Stop, Reveal
+   Cloudflare (rush.baysarb.com only, 1 rate-limit rule)
+     └── student phones: Live tab, Game tab (QR + PIN)
+
+ Team admin page (Start, Stop, Reveal): a browser on 10.13.2.3 itself at
+ http://127.0.0.1:8000, reached by Remote Desktop over NetBird; never through Cloudflare.
 ```
 
 Job events move one way, from 10.13.2.4 to 10.13.2.3. SSH from 10.13.2.3 to
@@ -38,7 +40,7 @@ Job events move one way, from 10.13.2.4 to 10.13.2.3. SSH from 10.13.2.3 to
 | Watermarks | Apache Flink | Counts lock once the agent has read past Stop |
 | Durable, replayable event log | NATS JetStream | One stream; dedup by `Nats-Msg-Id`; replay after restart |
 | Authoritative server | Gambetta, client-server games | Phones send inputs; server owns clock, state, score |
-| Zero-trust edge | Cloudflare Tunnel + Access | No inbound ports; admin behind Access (free to 50 users) |
+| Zero-trust edge | Cloudflare Tunnel | No inbound ports; only the public site goes out, the admin page stays on the server |
 | Limits on business flows | OWASP API Top 10 2023 (API4, API6) | One answer, hard deadline, rate limits |
 | Session join codes | Kahoot PIN | Fresh 6-digit PIN per game in the QR; joining closes at Stop |
 
@@ -180,8 +182,10 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
 - NATS users: `agent` may only publish to `jobs.>`; `app` may only read the `JOBS`
   stream; `admin` is for one-time setup. Each user has its own reply prefix
   (`_INBOX_<user>`), so none can read another's replies.
-- Admin page: own hostname behind Cloudflare Access (team emails), which cloudflared checks
-  itself on every request (`deploy/tunnel.yml`), plus an app token.
+- Admin page: not on the internet. The admin routes exist only for the name 127.0.0.1, which
+  only a program on 10.13.2.3 sends, and never for a request that came through Cloudflare
+  (`security.AdminNameOnly`); plus an app token. The team reaches it by Remote Desktop over
+  NetBird (decided 28 Nov, instead of an admin name behind Cloudflare Access).
 - Players: only nicknames and answers stored; deleted after the presentation.
 - Secrets: service environment variables and `~/rush/state/nats.env` (mode 600),
   never in the repo.
@@ -197,7 +201,8 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
 4. **Web app:** in two parts.
    - **4a, local:** FastAPI with the consumer, SQLite, the game engine, both SSE streams
      and the admin API on 127.0.0.1; three full test games with model == log for Q1.
-   - **4b, online:** the app as a Windows service, Cloudflare Tunnel, admin behind Access.
+   - **4b, online:** the app as a Windows service, Cloudflare Tunnel for the public site; the
+     admin page stays on the server.
 
    If Q1's model and log counts ever differ at Reveal, the page shows both and lists the
    late stamp (each A or B start stamped outside its scheduled second: the second, the
@@ -215,7 +220,6 @@ answers next to real counts; a chart of the guesses with the answer highlighted;
 - Cloudflare Tunnel FAQ: https://developers.cloudflare.com/cloudflare-one/faq/tunnel/
 - Cloudflare connection limits: https://developers.cloudflare.com/fundamentals/reference/connection-limits/
 - Cloudflare rate limiting rules: https://developers.cloudflare.com/waf/rate-limiting-rules/
-- Cloudflare Access: https://www.cloudflare.com/en-gb/products/zero-trust/access
 - NATS JetStream: https://docs.nats.io/nats-concepts/jetstream
 - JetStream headers: https://docs.nats.io/reference/jetstream/api/headers
 - JetStream consumers: https://docs.nats.io/nats-concepts/jetstream/consumers

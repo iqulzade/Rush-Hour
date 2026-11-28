@@ -155,7 +155,7 @@ def create_app(settings=None, *, clock_us=None, background=True, guess_us=None):
         async for event in streams.messages(hub, game, "game", last_event_id):
             yield event
 
-    # ---- admin (the token here; Cloudflare Access in front of it in step 4b) ----
+    # ---- admin (the token here; in service mode only on 127.0.0.1, never via Cloudflare) ----
 
     admin = [Depends(security.require_admin)]
 

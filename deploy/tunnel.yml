@@ -1,8 +1,10 @@
 # cloudflared's settings for the tunnel rush-hour. No secrets: deploy\tunnel.ps1 copies this file
-# to C:\rush-tunnel\config.yml and fills in ROOT, TUNNEL_ID, ACCESS_TEAM and ACCESS_AUD.
+# to C:\rush-tunnel\config.yml and fills in ROOT and TUNNEL_ID.
 #
-# The rules go by name only. Cloudflare documents that odd URLs can slip past path rules, so
-# the app decides by name what may be reached (web-server/app/security.py, AdminNameOnly).
+# Only the public name goes to the app. The admin routes are not on the internet: the app has
+# them only for the name 127.0.0.1, which only a program on this server sends, and never for a
+# request that came through Cloudflare (web-server/app/security.py, AdminNameOnly). The rules
+# go by name only: Cloudflare documents that odd URLs can slip past path rules.
 tunnel: TUNNEL_ID
 credentials-file: ROOT\credentials.json
 log-directory: ROOT\logs
@@ -13,14 +15,4 @@ grace-period: 5s          # Stop-Service waits this long for open streams
 ingress:
   - hostname: rush.baysarb.com
     service: http://127.0.0.1:8000
-  # cloudflared itself checks the Cloudflare Access login (its signed token) on every request
-  # to the admin name and answers 403 without one, whatever the dashboard says.
-  - hostname: rush-admin.baysarb.com
-    service: http://127.0.0.1:8000
-    originRequest:
-      access:
-        required: true
-        teamName: ACCESS_TEAM
-        audTag:
-          - ACCESS_AUD
   - service: http_status:404

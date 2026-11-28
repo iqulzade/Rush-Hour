@@ -15,13 +15,14 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import create_app
 
-PUBLIC, ADMIN = "rush.test", "rush-admin.test"
-LOGIN = "https://team.cloudflareaccess.com/cdn-cgi/access/login/rush-admin.test"
+PUBLIC, ADMIN = "rush.test", tool.ADMIN_NAME
+ADDED = {"CF-Connecting-IP": "203.0.113.9", "CF-Ray": "8e2c0b7a9f1d4c3b-AMS"}    # by Cloudflare, always
 
 
 class Cloudflare:
-    """A Site whose requests pass a simulated Cloudflare in front of the real app."""
-    public, admin, local = PUBLIC, ADMIN, False
+    """A Site whose requests pass a simulated Cloudflare and tunnel in front of the real app.
+    Only the public name is routed to the tunnel: Cloudflare refuses every other name."""
+    public, local = PUBLIC, False
 
     def __init__(self, app, fault=None):
         self.app, self.fault = app, fault
@@ -29,12 +30,14 @@ class Cloudflare:
     def ask(self, host, path, method="GET", headers=None, scheme="https", connect=None):
         if scheme == "http" and self.fault != "plain http":
             return Answer(301, {"location": f"https://{host}{path}"}, "")
-        if host == ADMIN and not self._logged_in(headers or {}):
-            if self.fault != "cloudflared only":
-                return Answer(302, {"location": LOGIN}, "")
-            return Answer(403, {"cf-ray": "x"}, "")
-        if self.fault == "any name" and connect:
-            host = PUBLIC
+        headers = {**(headers or {}), **ADDED}
+        if host != PUBLIC:
+            if self.fault == "any name":                   # the tunnel answers any name as the public one
+                host = PUBLIC
+            elif self.fault == "names pass bare":          # it passes the name on, and the app's lock
+                headers = {k: v for k, v in headers.items() if k not in ADDED}     # is gone too
+            elif self.fault != "names pass":               # it passes the name on
+                return Answer(403, {"cf-ray": "x"}, "error code: 1003")
         if path.startswith("/stream/") and ".." not in path:      # TestClient would never return
             return Answer(200, {"referrer-policy": "no-referrer", "x-frame-options": "DENY"}, "")
         r = self.app.request(method, f"http://{host}{path}", headers=headers, follow_redirects=False)
@@ -55,10 +58,19 @@ class Cloudflare:
             return Answer(200, out, "{}")
         return Answer(r.status_code, out, r.text)
 
-    def _logged_in(self, headers):
-        if self.fault == "no access":
-            return True
-        return self.fault == "forged login" and "Cf-Access-Jwt-Assertion" in headers
+
+class Local:
+    """A Site for --local: straight to the app, as on the server."""
+    public, local = PUBLIC, True
+
+    def __init__(self, app, fault=None):
+        self.app, self.fault = app, fault
+
+    def ask(self, host, path, method="GET", headers=None, scheme="https", connect=None):
+        if self.fault == "no lock":                        # as if the app ignored Cloudflare's headers
+            headers = {k: v for k, v in (headers or {}).items() if not k.lower().startswith("cf-")}
+        r = self.app.request(method, f"http://{host}{path}", headers=headers, follow_redirects=False)
+        return Answer(r.status_code, {k.lower(): v for k, v in r.headers.items()}, r.text)
 
 
 @pytest.fixture
@@ -76,18 +88,17 @@ def failed(site, capsys):
     """The FAIL lines of all checks but the streams'."""
     report = Report()
     for check in (tool.check_https, tool.check_caching, tool.check_refusals,
-                  tool.check_admin_on_public, tool.check_admin_name):
+                  tool.check_admin_on_public, tool.check_admin_elsewhere):
         check(site, report)
     lines = capsys.readouterr().out.splitlines()
     out = [line for line in lines if line.startswith("FAIL")]
-    assert len(out) == report.failures and len(lines) > 12
+    assert len(out) == report.failures and len(lines) > 10
     return out
 
 
-@pytest.mark.parametrize("fault", [None, "cloudflared only"])
-def test_a_protected_site_passes(service, capsys, fault):
-    """Also when only cloudflared's own check guards the admin name (no Access application)."""
-    assert failed(Cloudflare(service, fault), capsys) == []
+@pytest.mark.parametrize("site", [Cloudflare, Local])
+def test_a_protected_site_passes(service, capsys, site):
+    assert failed(site(service), capsys) == []
 
 
 @pytest.mark.parametrize("fault, texts", [
@@ -97,15 +108,20 @@ def test_a_protected_site_passes(service, capsys, fault):
     ("cached", ["is not cached"] * 4),
     ("age", ["is not cached"] * 4),
     ("any name", ["names that are not ours"]),
+    ("names pass", ["names that are not ours"]),           # the app's own lock still holds
+    ("names pass bare", ["names that are not ours", "no admin route is reached", "no odd spelling"]),
     ("a file", ["paths that must not exist"]),
     ("admin open", ["admin routes are refused"]),
     ("odd admin open", ["odd spellings are refused"]),
-    ("no access", ["asked to log in", "gets past the login"]),
-    ("forged login", ["asked to log in"]),
 ])
 def test_one_missing_protection_fails_its_check(service, capsys, fault, texts):
     lines = failed(Cloudflare(service, fault), capsys)
     assert len(lines) == len(texts) and all(text in line for text, line in zip(texts, lines)), lines
+
+
+def test_local_mode_finds_an_app_that_ignores_cloudflares_headers(service, capsys):
+    lines = failed(Local(service, "no lock"), capsys)
+    assert len(lines) == 1 and "with a Cloudflare header" in lines[0], lines
 
 
 def test_the_admin_routes_come_from_the_app(service):
@@ -113,17 +129,11 @@ def test_the_admin_routes_come_from_the_app(service):
     assert {path for _, path in tool.admin_routes()} == paths and len(paths) >= 6
 
 
-@pytest.mark.parametrize("host", ["cloudflareaccess.com.evil.test", "evilcloudflareaccess.com", "rush-admin.test"])
-def test_only_cloudflares_own_login_page_counts(host):
-    assert tool.asks_for_login(Answer(302, {"location": LOGIN}, ""))
-    assert not tool.asks_for_login(Answer(302, {"location": f"https://{host}/login"}, ""))
-
-
 # ---- streams ---------------------------------------------------------------------------------
 
 class Streams:
     """A Site whose streams send a message every 20 ms, numbered like the hub's ids, and pings."""
-    public, admin, local = PUBLIC, ADMIN, False
+    public, local = PUBLIC, False
 
     def __init__(self, fault=None):
         self.began, self.fault = time.time(), fault

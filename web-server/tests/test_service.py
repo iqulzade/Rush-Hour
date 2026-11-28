@@ -1,5 +1,7 @@
-"""Service mode (step 4b): the app behind Cloudflare answers only its two names, and admin
-routes exist only on the admin name. Local runs (no names set) behave as before."""
+"""Service mode (step 4b): the app behind Cloudflare answers only its two names, the public one
+and 127.0.0.1. Admin routes exist only on 127.0.0.1, which only a program on the server itself
+sends, and never for a request that came through Cloudflare. Local runs (no names set) behave
+as before."""
 
 import socket
 
@@ -12,8 +14,11 @@ from app import config, security, serve
 from app.config import ConfigError, Settings
 from app.main import create_app
 
-PUBLIC, ADMIN = "rush.test", "rush-admin.test"
+PUBLIC, ADMIN = "rush.test", "127.0.0.1"                 # the admin name as deploy/web.ps1 sets it
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+# Headers that Cloudflare adds to every request it passes on; a visitor cannot remove them.
+CLOUDFLARE = ({"CF-Connecting-IP": "203.0.113.9"}, {"CF-Ray": "8e2c0b7a9f1d4c3b-AMS"},
+              {"cf-visitor": '{"scheme":"https"}'}, {"Cf-Access-Jwt-Assertion": "x.y.z"})
 SECRETS = {"NATS_APP_PASSWORD": "p" * 20, "RUSH_ADMIN_TOKEN": TOKEN, "RUSH_COOKIE_KEY": "ab" * 32}
 
 
@@ -34,8 +39,9 @@ def ask(client, path, host, method="GET", **kwargs):
 
 # ---- names ------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("host, status", [(PUBLIC, 200), (ADMIN, 200), ("evil.test", 400),
-                                          ("127.0.0.1", 400), ("localhost", 400), (f"x.{PUBLIC}", 400)])
+@pytest.mark.parametrize("host, status", [(PUBLIC, 200), (ADMIN, 200), (f"{ADMIN}:8000", 200),
+                                          ("evil.test", 400), ("rush-admin.test", 400), ("localhost", 400),
+                                          ("10.13.2.3", 400), ("[::1]:8000", 400), (f"x.{PUBLIC}", 400)])
 def test_only_the_two_names_are_answered(service, host, status):
     r = ask(service, "/api/state", host)
     assert r.status_code == status
@@ -96,7 +102,23 @@ def test_the_admin_name_needs_the_token(service):
     assert ask(service, "/api/admin/status", ADMIN, headers={"Authorization": "Bearer x"}).status_code == 401
     r = ask(service, "/api/admin/status", ADMIN, headers=AUTH)
     assert r.status_code == 200 and r.json()["state"] == "lobby"
+    assert ask(service, "/api/admin/status", f"{ADMIN}:8000", headers=AUTH).status_code == 200
     assert ask(service, "/api/admin/start", ADMIN, "POST", headers=AUTH).json()["state"] == "running"
+
+
+@pytest.mark.parametrize("cloudflare", CLOUDFLARE)
+def test_admin_routes_do_not_exist_for_what_came_through_cloudflare(service, cloudflare):
+    """Even on the admin name and with the right token: a tunnel that passed such a name on
+    (ours by mistake, or the other project's on this server) still reaches no admin route."""
+    missing = ask(service, "/api/nothing", PUBLIC).json()
+    for host in (ADMIN, f"{ADMIN}:8000"):
+        for path in admin_paths(service.app):
+            for method in METHODS:
+                r = ask(service, path, host, method, headers={**AUTH, **cloudflare})
+                assert r.status_code == 404, (host, method, path, r.status_code)
+        assert ask(service, "/api/admin/status", host, headers={**AUTH, **cloudflare}).json() == missing
+    assert ask(service, "/api/admin/status", ADMIN, headers=AUTH).status_code == 200      # still there
+    assert ask(service, "/api/state", PUBLIC, headers=cloudflare).status_code == 200      # players pass
 
 
 # ---- HTTPS ------------------------------------------------------------------------------------
@@ -144,6 +166,7 @@ def test_service_settings(monkeypatch):
     {"RUSH_COOKIE_SECURE": "1", "RUSH_PUBLIC_HOST": "*", "RUSH_ADMIN_HOST": ADMIN},
     {"RUSH_COOKIE_SECURE": "1", "RUSH_PUBLIC_HOST": f"https://{PUBLIC}", "RUSH_ADMIN_HOST": ADMIN},
     {"RUSH_COOKIE_SECURE": "1", "RUSH_PUBLIC_HOST": f"{PUBLIC}:443", "RUSH_ADMIN_HOST": ADMIN},
+    {"RUSH_COOKIE_SECURE": "1", "RUSH_PUBLIC_HOST": PUBLIC, "RUSH_ADMIN_HOST": f"{ADMIN}:8000"},
 ])
 def test_half_a_service_configuration_is_refused(monkeypatch, values):
     set_env(monkeypatch, **values)

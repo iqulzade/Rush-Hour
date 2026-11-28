@@ -82,41 +82,26 @@ ls -l ~/rush/state/nats.env   # must show -rw-------
 
 ## 4. Put the site online (Cloudflare, build step 4b)
 
-Two names: `rush.baysarb.com` (students, Live tab) and `rush-admin.baysarb.com` (team). The other
-project's service `Cloudflared` stays as it is. Zero Trust is a section of the Cloudflare dashboard.
+One name goes online: `rush.baysarb.com` (students, Live tab). The admin page does not (see the
+end of this section). The other project's service `Cloudflared` stays as it is.
 
-**A. Before the script: Cloudflare Access, which guards the admin name**
-
-1. Zero Trust > Settings: note the **team name** (the part before `.cloudflareaccess.com`).
-2. Zero Trust > Integrations > Identity providers: if One-time PIN is not listed, select Add new
-   identity provider > One-time PIN.
-3. Zero Trust > Access controls > Policies > Add a policy: name `Rush Hour team`, action **Allow**,
-   session duration 8 hours, one rule: Include, selector **Emails**, your team's addresses. Save.
-   Never add "Everyone" to it.
-4. Zero Trust > Access controls > Applications > Create new application > Self-hosted and private
-   > Add public hostname: subdomain `rush-admin`, domain `baysarb.com`, no path. Under Access
-   policies choose `Rush Hour team`; of the identity providers only One-time PIN; Session Duration
-   8 hours. Create.
-5. The same list > the application > Edit > Additional settings: copy the **Application Audience
-   (AUD) Tag**. Neither the team name nor the tag is secret.
-
-**B. The script**, in a PowerShell opened as administrator, from the repo root:
+**A. The script**, in a PowerShell opened as administrator, from the repo root:
 
 ```powershell
-powershell -File deploy\tunnel.ps1 -Team TEAM_NAME -Aud AUD_TAG
+powershell -File deploy\tunnel.ps1
 ```
 
 It asks you to log in to Cloudflare once and choose baysarb.com (the link works on your own
-computer), creates the tunnel `rush-hour` and the two DNS records, and must end with "All checks
-passed." **The site is online from then on.** Then delete the login's token: My Profile > API
-Tokens > the Cloudflare Tunnel API Token made just now > Delete. It could change every tunnel of
-the account; the tunnel does not need it.
+computer), creates the tunnel `rush-hour` and the DNS record of rush.baysarb.com, and must end
+with "All checks passed." **The site is online from then on.** Then delete the login's token:
+My Profile > API Tokens > the Cloudflare Tunnel API Token made just now > Delete. It could change
+every tunnel of the account; the tunnel does not need it.
 
-**C. After the script**
+**B. After the script**
 
 1. Caching > Cache Rules > Create rule: name `Rush Hour: never cache`, Custom filter expression >
-   Edit expression: `(http.host in {"rush.baysarb.com" "rush-admin.baysarb.com"})`; Cache
-   eligibility: **Bypass cache**. Deploy.
+   Edit expression: `(http.host eq "rush.baysarb.com")`; Cache eligibility: **Bypass cache**.
+   Deploy.
 2. Security > Security rules > Create rule > Rate limiting rules: name `Rush Hour flood`; same
    characteristics: IP; 400 requests per 10 seconds; Block for 10 seconds. The free plan has one
    such rule, and it can match the path but not the name, so it counts these paths on every name
@@ -127,8 +112,9 @@ the account; the tunnel does not need it.
    ```
 
 3. Only look, they hold for the whole zone: SSL/TLS > Edge Certificates > Always Use HTTPS, and
-   Security > Settings > Bot fight mode. If Always Use HTTPS is off, add for each of the two names
-   Rules > Redirect Rules: wildcard `http://NAME/*` to `https://NAME/${1}`, 301, keep the query string.
+   Security > Settings > Bot fight mode. If Always Use HTTPS is off, add Rules > Redirect Rules:
+   wildcard `http://rush.baysarb.com/*` to `https://rush.baysarb.com/${1}`, 301, keep the query
+   string.
 
 **Online only when needed:** tests, rehearsals and class. As administrator:
 
@@ -139,6 +125,11 @@ Stop-Service rush-tunnel      # offline; the app still runs
 
 Check from 10.13.2.3 while it is online and no game runs (reads no secret):
 `web-server\.venv\Scripts\python web-server\tools\check_online.py`
+
+**The admin page** is not on the internet. Connect with NetBird, open Remote Desktop to
+10.13.2.3 and use a browser there: `http://127.0.0.1:8000` (the page comes in build step 5). The
+app has admin routes only for that name and never for a request that came through Cloudflare,
+and each needs the admin token.
 
 ## 5. Start Claude Code
 

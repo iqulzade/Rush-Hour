@@ -2,11 +2,11 @@
 
     web-server\\.venv\\Scripts\\python web-server\\tools\\test_game.py [--games 1] [--players 30]
                                                                         [--seconds 60] [--url URL]
-The service rush-app answers only its two names, so there:
-    --public-host rush.baysarb.com --admin-host rush-admin.baysarb.com
+The service rush-app answers only its two names, rush.baysarb.com and 127.0.0.1 (the admin
+calls ask for 127.0.0.1 by themselves), so there:
+    --public-host rush.baysarb.com
 Through Cloudflare (players and streams online, admin calls on this machine):
-    --url https://rush.baysarb.com --public-dns
-    --admin-url http://127.0.0.1:8000 --admin-host rush-admin.baysarb.com
+    --url https://rush.baysarb.com --public-dns --admin-url http://127.0.0.1:8000
 
 With --restart-wait MINUTES the game stays Running until somebody has ended the app's process
 and it is back (checked: within 10 s, the same game, the players still known).

@@ -80,10 +80,12 @@ ADMIN_PATH = "/api/admin"
 
 
 class AdminNameOnly:
-    """Service mode: admin routes exist only on the admin name, where Cloudflare Access asks
-    for a login first. On any other name every method gets the 404 of an unknown path. It
-    goes by the decoded path, as the router does, so odd spellings of a URL cannot reach
-    a route around it. Pure ASGI, so streams pass untouched."""
+    """Service mode: admin routes exist only on the admin name, 127.0.0.1, which only a program
+    on this server sends (the app listens on 127.0.0.1 and the tunnel passes only the public
+    name), and never for a request that came through Cloudflare: Cloudflare adds its cf-*
+    headers to every request, and a visitor cannot remove them. Otherwise every method gets the
+    404 of an unknown path. It goes by the decoded path, as the router does, so odd spellings
+    of a URL cannot reach a route around it. Pure ASGI, so streams pass untouched."""
 
     def __init__(self, app, admin_host):
         self.app, self.admin_host = app, admin_host
@@ -91,7 +93,9 @@ class AdminNameOnly:
     async def __call__(self, scope, receive, send):
         app = self.app
         if scope["type"] == "http" and scope["path"].startswith(ADMIN_PATH):
-            if Headers(scope=scope).get("host", "").split(":")[0] != self.admin_host:
+            name = Headers(scope=scope).get("host", "").split(":")[0]
+            via_cloudflare = any(key.lower().startswith(b"cf-") for key, _ in scope["headers"])
+            if name != self.admin_host or via_cloudflare:
                 app = JSONResponse({"detail": "Not Found"}, status_code=404)
         await app(scope, receive, send)
 

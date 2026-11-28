@@ -5,14 +5,15 @@
 
 Needs the services rush-app and rush-tunnel running, and no game running. It reads no secret,
 logs in nowhere and changes nothing. --local skips Cloudflare and asks the service on
-127.0.0.1:8000 (to try this tool; HTTPS, caching and Access are not checked then).
+127.0.0.1:8000 (to try this tool; HTTPS and caching are not checked then).
 
   1. HTTPS with a valid certificate, HSTS, no-store; plain http is not answered
   2. nothing is cached by Cloudflare
   3. paths that must not exist and names that are not ours are refused
   4. every admin route (taken from the app) and odd spellings of it: refused on the public name
-  5. the admin name: every path asks for the Access login, also with a forged login, and no
-     odd spelling gets past it
+  5. no other name reaches an admin route through Cloudflare either: they exist only for
+     127.0.0.1 on the server itself. With --local: there they ask for the token, and they
+     refuse a request that carries a header of Cloudflare's
   6. both streams stay open --seconds (Cloudflare cuts a response that is silent for 125 s),
      with their pings; the live stream resumes after a break with its last id
 Exit code 0 means every check passed.
@@ -50,6 +51,10 @@ TRICKS = ("/%61pi/admin/status", "/api/%61dmin/status", "/api/admin%2Fstatus", "
           "/api/admin", "/api/admin/", "/stream/../api/admin/status")
 NOT_THERE = ("/docs", "/redoc", "/openapi.json", "/.env", "/.git/config", "/secrets/dev.env",
              "/data/rush.db", "/app/config.py", "/api/nothing", "/metrics", "/ready")
+NOT_OURS = ("x.{public}", "rush.example.com", "127.0.0.1", "10.13.2.3", "localhost")
+ADMIN_NAME = "127.0.0.1"         # the only name with admin routes (RUSH_ADMIN_HOST in deploy/web.ps1)
+ELSEWHERE = ("127.0.0.1", "127.0.0.1:8000", "localhost", "10.13.2.3", "rush-admin.baysarb.com")
+CLOUDFLARE = {"CF-Connecting-IP": "203.0.113.9", "CF-Ray": "8e2c0b7a9f1d4c3b-AMS"}   # it adds both
 
 Answer = namedtuple("Answer", "status headers body")       # headers: lower-case name -> value
 
@@ -72,7 +77,7 @@ class Site:
     """Where the requests go: to Cloudflare, or with --local straight to the service."""
 
     def __init__(self, args):
-        self.public, self.admin, self.local = args.public_host, args.admin_host, args.local
+        self.public, self.local = args.public_host, args.local
 
     def ask(self, host, path, method="GET", headers=None, scheme="https", connect=None):
         """One request with the path exactly as given; redirects are not followed."""
@@ -118,11 +123,19 @@ def from_app(answer):
     return answer.headers.get("referrer-policy") == "no-referrer" and answer.headers.get("x-frame-options") == "DENY"
 
 
-def asks_for_login(answer):
-    """Cloudflare Access's login page, or cloudflared's refusal (403): never the app."""
-    if answer.status == 302:
-        return (urlsplit(answer.headers.get("location", "")).hostname or "").endswith(".cloudflareaccess.com")
-    return answer.status == 403 and not from_app(answer)
+def reaches_admin(answer):
+    """The app answered with anything but its refusals of a name (400) or a route (404)."""
+    return from_app(answer) and answer.status not in (400, 404)
+
+
+def ask_following(site, host, path, method="GET", headers=None, connect=None):
+    """Ask; if sent on to a plain spelling under the same name, ask that, as a browser would."""
+    a = site.ask(host, path, method, headers, connect=connect)
+    if a.status in (301, 307, 308):
+        to = urlsplit(a.headers.get("location", ""))
+        if to.hostname in (None, host.split(":")[0]):
+            a = site.ask(host, to.path, method, headers, connect=connect)
+    return a
 
 
 def is_uncached(answer):
@@ -158,7 +171,8 @@ def check_caching(site, report):
 def check_refusals(site, report):
     bad = [(p, a.status) for p in NOT_THERE for a in [site.ask(site.public, p)] if not is_refused(a)]
     report.check(not bad, f"{len(NOT_THERE)} paths that must not exist are refused {bad or ''}".rstrip())
-    names = (f"x.{site.public}", "rush.example.com", "127.0.0.1", "10.13.2.3", "localhost")
+    # With --local the admin name is one of ours: the service answers it (check_admin_elsewhere).
+    names = [n.format(public=site.public) for n in NOT_OURS if not (site.local and n == ADMIN_NAME)]
     bad = [(n, a.status) for n in names for a in [site.ask(n, "/api/state", connect=site.public)]
            if a.status == 200 or '"state"' in a.body]
     report.check(not bad, f"{len(names)} names that are not ours are refused {bad or ''}".rstrip())
@@ -169,39 +183,25 @@ def check_admin_on_public(site, report):
     bad = [(m, p, a.status) for m, p in routes for a in [site.ask(site.public, p, m)] if not is_refused(a)]
     report.check(len(routes) >= 6 and not bad,
                  f"{len(routes)} admin routes are refused on {site.public} {bad or ''}".rstrip())
-    bad = []
-    for path in TRICKS:
-        a = site.ask(site.public, path)
-        if a.status in (301, 307, 308):                    # sent on to a plain spelling: ask that
-            to = urlsplit(a.headers.get("location", ""))
-            if to.hostname in (None, site.public):
-                a = site.ask(site.public, to.path)
-        if not is_refused(a):
-            bad.append((path, a.status))
+    bad = [(p, a.status) for p in TRICKS for a in [ask_following(site, site.public, p)] if not is_refused(a)]
     report.check(not bad, f"{len(TRICKS)} odd spellings are refused on {site.public} {bad or ''}".rstrip())
 
 
-def check_admin_name(site, report):
+def check_admin_elsewhere(site, report):
+    routes = admin_routes()
     if site.local:
-        a = site.ask(site.admin, "/api/admin/status")
-        report.check(a.status == 401, f"{site.admin} asks for the token (code {a.status}; no Access with --local)")
+        a = site.ask(ADMIN_NAME, "/api/admin/status")
+        report.check(a.status == 401, f"admin routes on {ADMIN_NAME} ask for the token (code {a.status})")
+        bad = [(m, p, h, a.status) for m, p in routes for h in CLOUDFLARE
+               for a in [site.ask(ADMIN_NAME, p, m, {h: CLOUDFLARE[h]})] if a.status != 404]
+        report.check(not bad, f"{len(routes)} admin routes on {ADMIN_NAME} are refused with a Cloudflare header {bad or ''}".rstrip())
         return
-    token = "eyJhbGciOiJSUzI1NiJ9.eyJhdWQiOlsieCJdfQ.eA"
-    forged = ({}, {"Cf-Access-Jwt-Assertion": token}, {"Cookie": f"CF_Authorization={token}"},
-              {"Cf-Access-Authenticated-User-Email": "someone@example.com"})
-    asked, bad = 0, []
-    for method, path in [("GET", "/"), ("GET", "/api/state"), ("GET", "/stream/live"), *admin_routes()]:
-        for headers in forged:
-            a = site.ask(site.admin, path, method, headers)
-            asked += 1
-            if not asks_for_login(a):
-                bad.append((method, path, sorted(headers), a.status))
-    report.check(not bad, f"{site.admin}: {asked} requests, also with forged logins, all asked to log in {bad or ''}".rstrip())
-    bad = [(p, a.status) for p in (*TRICKS, "/cdn-cgi/../api/admin/status")
-           for a in [site.ask(site.admin, p)] if from_app(a)]
-    report.check(not bad, f"{site.admin}: no odd spelling gets past the login {bad or ''}".rstrip())
-    a = site.ask(site.admin, "/api/admin/status")
-    report.info(f"login page: {urlsplit(a.headers.get('location', '')).hostname} (code {a.status})")
+    bad = [(n, m, p, a.status) for n in ELSEWHERE for m, p in routes
+           for a in [site.ask(n, p, m, connect=site.public)] if reaches_admin(a)]
+    report.check(not bad, f"no admin route is reached through Cloudflare as {', '.join(ELSEWHERE)} {bad or ''}".rstrip())
+    bad = [(n, p, a.status) for n in ELSEWHERE for p in TRICKS
+           for a in [ask_following(site, n, p, connect=site.public)] if reaches_admin(a)]
+    report.check(not bad, f"no odd spelling reaches one either ({len(TRICKS)} per name) {bad or ''}".rstrip())
 
 
 class Stream:
@@ -281,18 +281,17 @@ async def check_streams(site, report, seconds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--public-host", default="rush.baysarb.com")
-    parser.add_argument("--admin-host", default="rush-admin.baysarb.com")
     parser.add_argument("--seconds", type=int, default=150)
     parser.add_argument("--local", action="store_true")
     args = parser.parse_args()
     site, report = Site(args), Report()
     if not args.local:
-        for name, address in use_public_dns(args.public_host, args.admin_host).items():
+        for name, address in use_public_dns(args.public_host).items():
             report.info(f"{name} is {address} in public DNS")
     state = json.loads(site.ask(site.public, "/api/state").body or "{}").get("state")
     if state not in ("lobby", "revealed", "discarded"):
         sys.exit(f"the game is {state}: this check needs A, B and C in the live stream")
-    for check in (check_https, check_caching, check_refusals, check_admin_on_public, check_admin_name):
+    for check in (check_https, check_caching, check_refusals, check_admin_on_public, check_admin_elsewhere):
         check(site, report)
     asyncio.run(check_streams(site, report, args.seconds))
     print("All checks passed." if not report.failures else f"{report.failures} check(s) FAILED.")

@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 
 $name      = 'rush-app'
 $public    = 'rush.baysarb.com'
-$admin     = 'rush-admin.baysarb.com'
+$admin     = '127.0.0.1'                # admin routes: only on this server, never through Cloudflare
 $writable  = 'data', 'logs', 'unpack'
 $repo      = Split-Path -Parent $PSScriptRoot
 $secrets   = Join-Path $repo 'web-server\secrets\dev.env'
@@ -29,9 +29,11 @@ $winswSha  = '05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA'
 $python    = Join-Path $Root 'python\python.exe'
 $exe       = Join-Path $Root "$name.exe"
 
-# The app's answer to a name: the HTTP code, or 000 if it does not answer.
-function Get-Code([string]$hostName, [string]$path) {
-    return (& $curl -s -m 5 -o NUL -w '%{http_code}' -H "Host: $hostName" "http://127.0.0.1:8000$path")
+# The app's answer to a name (and one more header, if given): the HTTP code, or 000 if it does
+# not answer.
+function Get-Code([string]$hostName, [string]$path, [string]$header = '') {
+    $more = @(); if ($header) { $more = '-H', $header }
+    return (& $curl -s -m 5 -o NUL -w '%{http_code}' -H "Host: $hostName" @more "http://127.0.0.1:8000$path")
 }
 
 function Get-Answer([string]$path) {
@@ -154,9 +156,10 @@ Show-Check ($listen.Count -gt 0 -and -not ($listen | Where-Object { $_.LocalAddr
 $owners = @(Get-CimInstance Win32_Process -Filter "Name='python.exe' or Name='$name.exe'" | Where-Object { $_.ExecutablePath -like "$Root\*" } | ForEach-Object { (Invoke-CimMethod $_ -MethodName GetOwner).User } | Sort-Object -Unique)
 Show-Check (($owners -join ',') -eq 'LOCAL SERVICE') "its processes run as LocalService"
 Show-Check ((Get-Code $public '/api/state') -eq '200') "it answers as $public"
-Show-Check ((Get-Code '127.0.0.1:8000' '/api/state') -eq '400') "it answers no other name"
+Show-Check ((Get-Code 'rush-admin.baysarb.com' '/api/state') -eq '400') "it answers no other name"
 Show-Check ((Get-Code $public '/api/admin/status') -eq '404') "no admin routes as $public"
 Show-Check ((Get-Code $admin '/api/admin/status') -eq '401') "admin routes as $admin ask for the token"
+Show-Check ((Get-Code $admin '/api/admin/status' 'CF-Connecting-IP: 203.0.113.9') -eq '404') "none for a request that came through Cloudflare"
 Show-Check ((Get-Content (Join-Path $Root 'COMMIT')) -eq $commit) "it is commit $commit"
 if ($script:failures) {
     Write-Host "$($script:failures) check(s) FAILED. The last lines of the app's log:"

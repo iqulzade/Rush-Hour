@@ -6,7 +6,7 @@ One FastAPI process owns the game. NATS, SQLite and cloudflared sit beside it.
 
 | Component | Runs as | Listens on | Reachable from |
 |---|---|---|---|
-| FastAPI app (uvicorn, **1 worker**) | Windows service `rush-app` (WinSW), LocalService with its own ID | 127.0.0.1:8000 | cloudflared only |
+| FastAPI app (uvicorn, **1 worker**) | Windows service `rush-app` (WinSW), LocalService with its own ID | 127.0.0.1:8000 | cloudflared (public site); a browser on this machine (admin) |
 | nats-server + JetStream | Windows service `nats-server`, LocalService with its own ID | 10.13.2.3:4222 | 10.13.2.4 (job-agent) and localhost |
 | NATS monitoring | same | 127.0.0.1:8222 | localhost only |
 | SQLite (WAL mode) | file used by the app | – | the app only |
@@ -125,15 +125,17 @@ would show when they start).
 ## Service mode (step 4b)
 
 - `RUSH_COOKIE_SECURE=1`, `RUSH_PUBLIC_HOST` (rush.baysarb.com) and `RUSH_ADMIN_HOST`
-  (rush-admin.baysarb.com) belong together; `config.py` refuses half of it. The app then
-  answers only these two names, cookies are Secure and HSTS is on (one day). Local runs
-  set none of them.
-- Admin needs three things: Cloudflare Access's login on the admin name (cloudflared
-  checks its JWT itself), the admin name, and the token. Admin routes exist only on that
-  name: elsewhere every method gets the 404 of an unknown path. `security.AdminNameOnly`
-  goes by the decoded path, as the router does; a test checks that every route with the
-  admin check lies under `/api/admin`. No path rules in the tunnel: Cloudflare documents
-  that odd URLs can slip past them.
+  (127.0.0.1) belong together; `config.py` refuses half of it. The app then answers only
+  these two names, cookies are Secure and HSTS is on (one day). Local runs set none of them.
+- The admin page is not on the internet (the user's decision, 28 Nov): the team opens it on
+  10.13.2.3 itself, by Remote Desktop over NetBird, at `http://127.0.0.1:8000`. Admin needs
+  three things: the name 127.0.0.1 (only a program on this server sends it: the app listens
+  on 127.0.0.1 and the tunnel passes only rush.baysarb.com), no Cloudflare header (any
+  `cf-*`: Cloudflare adds them to every request it passes on, so no tunnel reaches an admin
+  route), and the token. Otherwise every method gets the 404 of an unknown path.
+  `security.AdminNameOnly` goes by the decoded path, as the router does; a test checks that
+  every route with the admin check lies under `/api/admin`. No path rules in the tunnel:
+  Cloudflare documents that odd URLs can slip past them.
 - `app/serve.py` runs uvicorn the same way for the service and for local runs:
   `limit_concurrency` 400, proxy headers off (`client_ip` takes CF-Connecting-IP, and only
   from this machine), and a taken port is refused before the app can take events.
@@ -149,9 +151,9 @@ would show when they start).
   every run). Crash test on 28 Nov, process ended while Running: back 3.5 s after its last
   answer, the same game and players, Q1 exact. With the old 5 s wait and files unread for days
   it took 11.2 s (5.1 s wait, 1.1 s WinSW, 4.8 s Python); expect about 7 s from a cold start.
-- `deploy/tunnel.ps1` (the user, as administrator; clicks in `docs/setup.md`) installs
-  `rush-tunnel` from `deploy/tunnel.yml`. It is Manual: start it only for tests,
-  rehearsals and class. Never touch the other project's service `Cloudflared`.
+- `deploy/tunnel.ps1` (the user, as administrator; steps in `docs/setup.md`) installs
+  `rush-tunnel` from `deploy/tunnel.yml`, for rush.baysarb.com only. It is Manual: start it
+  only for tests, rehearsals and class. Never touch the other project's service `Cloudflared`.
 - Cloudflare must never cache `/api` or `/stream`.
 
 ## SSE through Cloudflare
@@ -187,7 +189,7 @@ would show when they start).
 - Dev run: `.venv\Scripts\python tools\run_app.py --port 8001` (127.0.0.1, one worker; the
   service has port 8000).
 - Test games against the running app: `.venv\Scripts\python tools\test_game.py --games 3`
-  (the service: add `--public-host rush.baysarb.com --admin-host rush-admin.baysarb.com`)
+  (the service: add `--public-host rush.baysarb.com`)
 - Starts stored once and on schedule: `.venv\Scripts\python tools\check_stream.py starts FROM TO`;
   how late A and B were stamped: `.venv\Scripts\python tools\check_stream.py lateness [HOURS]`
 - The site through the internet (tunnel running, no game):

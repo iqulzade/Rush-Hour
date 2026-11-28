@@ -1,13 +1,11 @@
 # Installs or updates the Cloudflare Tunnel on 10.13.2.3 as the Windows service rush-tunnel. Run
-# by a human, in a PowerShell opened as administrator, from the repo root, after the dashboard
-# steps in docs\setup.md:
-#   powershell -File deploy\tunnel.ps1 -Team TEAM -Aud TAG
-# TEAM is the Cloudflare team name and TAG the Access application's AUD tag (neither is secret).
-# Later runs, for an update, need neither.
+# by a human, in a PowerShell opened as administrator, from the repo root:
+#   powershell -File deploy\tunnel.ps1
+# Only rush.baysarb.com goes online; the admin page stays on this server (docs\setup.md).
 #
 # - cloudflared 2026.11.2, checked by SHA-256 and by Cloudflare's signature, in C:\rush-tunnel.
 # - The first run logs in to Cloudflare once (a link in the browser, on any computer), creates
-#   the tunnel rush-hour and the DNS records of the two names. It never overwrites a record.
+#   the tunnel rush-hour and the DNS record of rush.baysarb.com. It never overwrites a record.
 #   The login's certificate could change every tunnel of the account: it exists only in a folder
 #   that SYSTEM and Administrators can open, and is deleted before the script ends.
 # - The service runs as LocalService with its own ID, one right and a locked folder and registry
@@ -16,14 +14,14 @@
 #
 # AT THE END THE TUNNEL RUNS AND THE SITE IS ONLINE. Stop-Service rush-tunnel takes it offline.
 # Safe to re-run. To try out the files without administrator rights and without Cloudflare:
-#   powershell -File deploy\tunnel.ps1 -FilesOnly -Root DIR -Team example -Aud (64 x "a")
-param([string]$Team, [string]$Aud, [string]$Root = 'C:\rush-tunnel', [switch]$FilesOnly)
+#   powershell -File deploy\tunnel.ps1 -FilesOnly -Root DIR
+param([string]$Root = 'C:\rush-tunnel', [switch]$FilesOnly)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'service-lock.ps1')
 
 $name     = 'rush-tunnel'
 $tunnel   = 'rush-hour'
-$names    = 'rush.baysarb.com', 'rush-admin.baysarb.com'
+$names    = @('rush.baysarb.com')         # the public name only: no admin name on the internet
 $other    = 'Cloudflared'
 $metrics  = 20250
 $repo     = Split-Path -Parent $PSScriptRoot
@@ -77,13 +75,6 @@ if ($FilesOnly) {
     $service = Get-Service $name -ErrorAction SilentlyContinue
     if (-not $service -and (Test-Path $Root)) { throw "$Root exists, but not the service $name. Look at it and remove it first." }
 }
-if ((Test-Path $config) -and -not ($Team -and $Aud)) {
-    $text = Get-Content $config -Raw
-    if ($text -match 'teamName: (\S+)') { $Team = $Matches[1] }
-    if ($text -match 'audTag:\s+- (\S+)') { $Aud = $Matches[1] }
-}
-if ($Team -notmatch '^[a-z0-9-]+$') { throw "-Team: the team name only, as in https://TEAM.cloudflareaccess.com (docs\setup.md)." }
-if ($Aud -notmatch '^[0-9a-f]{64}$') { throw "-Aud: the Application Audience (AUD) tag, 64 characters 0-9 and a-f (docs\setup.md)." }
 $otherBefore = Get-OtherService
 if ($service -and $service.Status -eq 'Running') { Stop-Service $name }
 
@@ -115,7 +106,7 @@ if (-not $FilesOnly) {
     Lock-ServiceKey $name
 }
 
-# ---- once: the tunnel and its two names ---------------------------------------------------
+# ---- once: the tunnel and its name --------------------------------------------------------
 
 if (-not $FilesOnly -and (-not (Test-Path $secret) -or @($names | Where-Object { -not (Test-PublicName $_) }))) {
     try {
@@ -156,14 +147,15 @@ if (-not $FilesOnly -and (-not (Test-Path $secret) -or @($names | Where-Object {
 $id = if ($FilesOnly) { '00000000-0000-4000-8000-000000000001' } else { (Get-Content $secret -Raw | ConvertFrom-Json).TunnelID }
 if ($id -notmatch '^[0-9a-f-]{36}$') { throw "$secret holds no tunnel ID." }
 $text = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'tunnel.yml'))
-foreach ($pair in @(@('ROOT\', "$Root\"), @('TUNNEL_ID', $id), @('ACCESS_TEAM', $Team), @('ACCESS_AUD', $Aud))) { $text = $text.Replace($pair[0], $pair[1]) }
+foreach ($pair in @(@('ROOT\', "$Root\"), @('TUNNEL_ID', $id))) { $text = $text.Replace($pair[0], $pair[1]) }
 $text = ($text -split "`r?`n" | Where-Object { $_ -notmatch '^#' }) -join "`n"
 [System.IO.File]::WriteAllText($config, $text, (New-Object System.Text.ASCIIEncoding))
 Invoke-Cloudflared @('tunnel', '--config', $config, 'ingress', 'validate') | Out-Null
+# Rule 0 sends the public name to the app; every other name falls to rule 1, the 404.
 $rules = foreach ($u in 'https://rush.baysarb.com/api/state', 'https://rush-admin.baysarb.com/api/admin/status', 'https://x.baysarb.com/') {
     if ((Invoke-Cloudflared @('tunnel', '--config', $config, 'ingress', 'rule', $u)) -match 'Matched rule #(\d)') { $Matches[1] }
 }
-if (($rules -join ',') -ne '0,1,2') { throw "The rules in $config do not match the names as they should: $($rules -join ',')" }
+if (($rules -join ',') -ne '0,1,1') { throw "The rules in $config do not match the names as they should: $($rules -join ',')" }
 Write-Host "$config is valid."
 if ($FilesOnly) { return }
 
@@ -184,7 +176,7 @@ Show-Check ($connections -ge 1) "connected to Cloudflare ($connections connectio
 $listen = @(Get-NetTCPConnection -State Listen -OwningProcess $s.ProcessId -ErrorAction SilentlyContinue)
 Show-Check ($listen.Count -gt 0 -and -not ($listen | Where-Object { $_.LocalAddress -ne '127.0.0.1' -or $_.LocalPort -ne $metrics })) "it listens on 127.0.0.1:$metrics only"
 Show-Check (-not (Test-Path $setup)) "the login's certificate is gone"
-Show-Check (@($names | Where-Object { -not (Test-PublicName $_) }).Count -eq 0) "both names exist in public DNS"
+Show-Check (@($names | Where-Object { -not (Test-PublicName $_) }).Count -eq 0) "$($names -join ', ') exists in public DNS"
 Show-Check ((Get-Service 'rush-app').Status -eq 'Running') "rush-app still runs"
 Show-Check ((Get-OtherService) -eq $otherBefore) "the other project's service $other is as it was"
 if ($script:failures) {
