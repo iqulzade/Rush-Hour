@@ -22,7 +22,7 @@ from slowapi.errors import RateLimitExceeded
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
-from . import clock, config, security, streams
+from . import clock, config, schedule, security, streams
 from .db import DB
 from .engine import Game, GameError
 from .ingest import Ingest
@@ -156,6 +156,23 @@ def create_app(settings=None, *, clock_us=None, background=True, guess_us=None):
     @limiter.limit("1200/minute")
     async def health(request: Request):
         return shown({"type": "health", "ingest": ingest.connected, "agent_alive": ingest.alive()})
+
+    # The Live tab: the 17 jobs' day from the model, and the real starts so far today.
+
+    @app.get("/api/schedule")
+    @limiter.limit("1200/minute")
+    async def get_schedule(request: Request):
+        return shown(schedule.today(game.now_us()))
+
+    @app.get("/api/starts")
+    @limiter.limit("1200/minute")
+    async def get_starts(request: Request):
+        """Today's starts of the 17 jobs, and A, B, C of the last minute (the filter removes
+        those while they are secret)."""
+        now, day0 = game.now_us(), schedule.day_start_us(game.now_us())
+        return shown({"type": "starts", "since_us": day0,
+                      "project": db.starts("project", day0, day0 + 86_400 * schedule.US),
+                      "game": db.starts("game", now - 60 * schedule.US, now + 60 * schedule.US)})
 
     @app.get("/stream/live", response_class=EventSourceResponse)
     async def stream_live(last_event_id: Annotated[str | None, Header()] = None):

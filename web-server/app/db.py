@@ -104,6 +104,12 @@ class DB:
                                 "AND ts_us < ? ORDER BY ts_us", (lo_us, hi_us))
         return [(r["job"], r["ts_us"]) for r in cur]
 
+    def starts(self, kind, lo_us, hi_us):
+        """[job, ts_us] of the starts of one kind ("game" or "project") stamped in [lo_us, hi_us)."""
+        cur = self.conn.execute("SELECT job, ts_us FROM events WHERE kind = ? AND ts_us >= ? "
+                                "AND ts_us < ? ORDER BY ts_us", (kind, lo_us, hi_us))
+        return [[r["job"], r["ts_us"]] for r in cur]
+
     def count_events(self):
         return self.conn.execute("SELECT count(*) FROM events").fetchone()[0]
 

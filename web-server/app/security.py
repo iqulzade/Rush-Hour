@@ -28,7 +28,8 @@ def public(message, state):
     """The one gate for everything players and the Live tab receive (root CLAUDE.md, rule 4).
 
     In Running, Guessing and Locked it drops game-job (A, B, C) events and any message
-    carrying counts, model numbers or results. Otherwise the message passes unchanged.
+    carrying counts, model numbers or results, and takes the game starts out of a list of
+    starts. Otherwise the message passes unchanged.
     """
     if state not in HIDDEN:
         return message
@@ -36,6 +37,8 @@ def public(message, state):
         return None
     if message.get("type") in SECRET_TYPES:
         return None
+    if message.get("type") == "starts":
+        return {k: v for k, v in message.items() if k != "game"}
     return message
 
 

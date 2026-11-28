@@ -16,8 +16,8 @@ from app.security import HIDDEN
 STATES = ("lobby", "running", "guessing", "locked", "revealed", "discarded")
 PAGES = {("GET", "/")}                   # files from disk, the same in every state (tested below)
 PUBLIC = {("GET", "/api/state"), ("POST", "/api/join"), ("POST", "/api/answer"), ("GET", "/api/me"),
-          ("GET", "/api/results"), ("GET", "/api/health"), ("GET", "/stream/live"),
-          ("GET", "/stream/game")} | PAGES
+          ("GET", "/api/results"), ("GET", "/api/health"), ("GET", "/api/schedule"), ("GET", "/api/starts"),
+          ("GET", "/stream/live"), ("GET", "/stream/game")} | PAGES
 SECRET_KEYS = {"q1", "q2", "timeline", "meetings", "c_hits", "late_stamps", "missing",
                "late_starts", "late_warning", "leaderboard", "guesses", "score"}
 
@@ -27,6 +27,8 @@ def leaks(obj):
     if isinstance(obj, dict):
         if obj.get("type") == "event" and obj.get("kind") == "game":
             return f"an event of job {obj.get('job')}"
+        if obj.get("type") == "starts" and obj.get("game"):
+            return "game starts in a list of starts"
         if obj.get("type") in ("results", "counts", "model"):
             return f"a {obj['type']} message"
         for key, value in obj.items():
@@ -100,11 +102,13 @@ def test_rest_routes_in_every_state(make_app, clock, state):
             else:
                 bodies[path] = client.post(path, json={"question": 1, "value": 3}).json()
     found = {path: leaks(body) for path, body in bodies.items() if leaks(body)}
-    if state == "revealed":
-        assert set(found) == {"/api/results", "/api/me"}  # shown once revealed, on purpose
-        assert bodies["/api/results"]["type"] == "results" and "score" in bodies["/api/me"]
-    else:
+    if state in HIDDEN:
         assert found == {}
+    elif state == "revealed":                             # shown once revealed, on purpose
+        assert set(found) == {"/api/results", "/api/me", "/api/starts"}
+        assert bodies["/api/results"]["type"] == "results" and "score" in bodies["/api/me"]
+    else:                                                 # Lobby, Discarded: A, B, C may be shown
+        assert set(found) == {"/api/starts"}
 
 
 @pytest.mark.parametrize("state", STATES)

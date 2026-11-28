@@ -54,6 +54,8 @@ web-server/
     security.py    secrecy filter, headers, names, player cookie, PIN, nicknames, rate
                    limits, admin check
     clock.py       NTP offset to 10.13.2.4 every 64 s (the Start gate)
+    schedule.py    the Live tab's day of the 17 jobs, by team5_model's own functions on
+                   V_NEW (/api/schedule); /api/starts adds the real starts of today
     db.py          schema and queries
   static/          the public page: index.html (Live + Game tabs), css/, js/ (ES modules),
                    fonts/ and vendor/ (third-party, pinned: docs/vendor.md)

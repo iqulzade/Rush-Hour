@@ -108,8 +108,11 @@ every tunnel of the account; the tunnel does not need it.
    of baysarb.com. Edit expression:
 
    ```
-   (http.request.uri.path in {"/api/state" "/api/join" "/api/answer" "/api/me" "/api/results" "/api/health" "/stream/live" "/stream/game"})
+   (http.request.uri.path in {"/api/state" "/api/join" "/api/answer" "/api/me" "/api/results" "/api/health" "/api/schedule" "/api/starts" "/stream/live" "/stream/game"})
    ```
+
+   The rule installed on 28 Nov lacks `/api/schedule` and `/api/starts` (build step 5.2 added
+   them): edit its expression to the one above.
 
 3. Only look, they hold for the whole zone: SSL/TLS > Edge Certificates > Always Use HTTPS, and
    Security > Settings > Bot fight mode. If Always Use HTTPS is off, add Rules > Redirect Rules:
