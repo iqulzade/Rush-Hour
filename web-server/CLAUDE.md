@@ -65,8 +65,10 @@ web-server/
                    check_online.py (the site as seen from the internet; no secrets),
                    public_dns.py (the online checks' public name lookup),
                    make_dev_secrets.py (the user runs it once)
-  tests/           pytest; tests/js/ holds the modules' tests, which tests/test_js.py runs
-                   in headless Chrome on 127.0.0.1 (no Node here; headless Edge prints nothing)
+  tests/           pytest; tests/js/ holds the modules' tests. tests/test_js.py runs them and the
+                   real pages in headless Chrome on 127.0.0.1 through its DevTools protocol
+                   (tests/cdp.py: phone emulation, console and CSP reports; no Node here, and
+                   headless Edge prints nothing on this server)
   nats/            nats.conf, install-nats.ps1 (admin), setup_stream.py (JOBS stream +
                    rights check), check_starts.py (each start in a window stored once)
   data/            rush.db (git-ignored)

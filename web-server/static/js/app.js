@@ -1,13 +1,15 @@
-// The page shell: tabs, the server clock in the top bar, and the live stream's status.
-// The Live and Game tabs plug into this in build steps 5.3 and 5.4.
+// The page shell: tabs, the server clock in the top bar, the live stream's status, and the
+// tabs' loops. The Game tab plugs into this in build step 5.4.
 
 import { ServerClock, formatClock } from "./clock.js";
+import { LiveTab } from "./live.js";
 import { LiveStream, makeApi } from "./net.js";
 import { TABS, parseHash } from "./route.js";
 
 const clock = new ServerClock();
 const api = makeApi(clock);
 const $ = (selector) => document.querySelector(selector);
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const STATUS_TEXT = { connecting: "Connecting", live: "Live", reconnecting: "Reconnecting", lost: "Connection lost, retrying" };
 
@@ -31,17 +33,9 @@ function route() {
   showTab(tab);
 }
 
-// ---- the server clock in the top bar ---------------------------------------------------
+// ---- the Live tab and the stream -------------------------------------------------------
 
-function tick() {
-  const now = clock.now();
-  const el = $("#clock");
-  el.textContent = formatClock(now);
-  el.dateTime = new Date(now).toISOString();
-  setTimeout(tick, 1000 - (now % 1000) + 5);   // just after the server's next whole second
-}
-
-// ---- the live stream -------------------------------------------------------------------
+const liveTab = new LiveTab({ api, clock, reducedMotion });
 
 function showStatus(status) {
   $(".dot").dataset.conn = status;
@@ -51,9 +45,9 @@ function showStatus(status) {
 const live = new LiveStream("/stream/live", {
   types: ["snapshot", "state", "event"],
   clock,
-  onMessage: () => {},
+  onMessage: (type, data) => liveTab.onMessage(type, data),
   onStatus: showStatus,
-  onReopen: () => api.get("/api/state").catch(() => {}),
+  onReopen: () => liveTab.load().catch(() => {}),
 });
 
 let hiddenAt = null;
@@ -64,10 +58,27 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", () => live.wake());
 window.addEventListener("pageshow", (event) => { if (event.persisted) live.wake(); });
 
+// ---- the loops: every server second, and every frame for the wheel's hand --------------
+
+function second() {
+  const now = clock.now();
+  const el = $("#clock");
+  el.textContent = formatClock(now);
+  el.dateTime = new Date(now).toISOString();
+  if (!$("#live").hidden) liveTab.second(now);
+  setTimeout(second, 1000 - (now % 1000) + 5);   // just after the server's next whole second
+}
+
+function frame() {
+  if (!$("#live").hidden) liveTab.frame(clock.now());
+  requestAnimationFrame(frame);
+}
+
 // ---- start ----------------------------------------------------------------------------
 
 window.addEventListener("hashchange", route);
 route();
-api.get("/api/state").catch(() => {});        // the first clock sample
+liveTab.load().catch(() => {});                 // also the first clock samples
 live.open();
-tick();
+second();
+requestAnimationFrame(frame);

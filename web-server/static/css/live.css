@@ -1,0 +1,192 @@
+/* The Live tab: the wheel, next rush hours, today's lanes and one job explained. */
+
+.block {
+  padding: var(--gap-6) 0;
+  border-top: var(--rule);
+}
+.block:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.lede {
+  max-width: 36rem;
+  color: var(--graphite);
+}
+
+/* ---- the one-minute wheel -------------------------------------------------------------- */
+
+.wheel-figure {
+  margin: 0;
+  display: grid;
+  justify-items: center;
+  gap: var(--gap-3);
+}
+
+.wheel {
+  display: block;
+  width: min(100%, 320px);
+  aspect-ratio: 1;
+}
+.wheel .dial { fill: var(--paper); stroke: var(--rail); stroke-width: 1; }
+.wheel .tick { stroke: var(--rail); stroke-width: 1; }
+.wheel .tick-5 { stroke: var(--graphite); stroke-width: 1.25; }
+.wheel .second { font: 7px var(--mono); fill: var(--graphite); }
+.wheel .ring { fill: none; stroke: var(--rail); stroke-width: 0.75; }
+.wheel .ring-label {
+  font: 700 7px var(--mono);
+  fill: var(--graphite);
+  stroke: var(--paper);
+  stroke-width: 2.5px;
+  paint-order: stroke;
+}
+.wheel .shutter { fill: url(#hatch); }
+.wheel .hatch-line { stroke: var(--rail); stroke-width: 1.5; }
+.wheel .stamp {
+  fill: var(--ink);
+  stroke: var(--paper);
+  stroke-width: 0.8;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.wheel .bridge { stroke: var(--signal); stroke-width: 2.2; stroke-linecap: round; }
+.wheel .hand { stroke: var(--signal); stroke-width: 1.25; stroke-linecap: round; }
+.wheel .cap { fill: var(--ink); }
+
+.wheel-figure figcaption {
+  max-width: 30rem;
+  text-align: center;
+}
+.legend { margin-bottom: var(--gap-1); font-size: var(--text-s); }
+.legend b { font-family: var(--mono); }
+
+/* ---- next rush hours: set like a printed timetable ------------------------------------ */
+
+.board {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 2px solid var(--ink);
+}
+.board li {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  column-gap: var(--gap-3);
+  align-items: baseline;
+  padding: var(--gap-2) 0;
+  border-bottom: var(--rule);
+}
+.board .at { font-size: var(--text-l); font-weight: 700; }
+.board .jobs { font-family: var(--mono); font-size: var(--text-s); }
+.job { white-space: nowrap; }
+.board .heavy { grid-column: 2; grid-row: 2; }
+.board .count { grid-column: 3; grid-row: 1; text-align: right; }
+
+.heavy {
+  color: var(--signal);
+  font-family: var(--mono);
+  font-size: var(--text-s);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.next-heavy { margin-top: var(--gap-3); font-size: var(--text-s); }
+.next-heavy .at { font-weight: 700; }
+.next-heavy .jobs { font-family: var(--mono); }
+
+/* ---- today's lanes -------------------------------------------------------------------- */
+
+.segmented {
+  display: inline-flex;
+  margin: var(--gap-2) 0 var(--gap-3);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.segmented button {
+  min-height: var(--touch);
+  padding: 0 var(--gap-4);
+  border: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: transform var(--quick) var(--ease-out);
+}
+.segmented button + button { border-left: 1px solid var(--ink); }
+.segmented button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.segmented button:active { transform: scale(0.97); }
+
+.lanes {
+  width: 100%;
+  height: 440px;
+}
+
+.readout {
+  min-height: 3em;
+  margin-top: var(--gap-2);
+  font-size: var(--text-s);
+}
+
+.table-view summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch);
+  cursor: pointer;
+}
+.table-scroll {
+  max-height: 320px;
+  overflow: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-s);
+}
+th, td {
+  padding: var(--gap-1) var(--gap-2);
+  border-bottom: var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+th { position: sticky; top: 0; background: var(--paper); }
+td:first-child { font-family: var(--mono); }
+
+/* ---- one job explained ---------------------------------------------------------------- */
+
+.field {
+  display: grid;
+  gap: var(--gap-1);
+  max-width: 22rem;
+}
+.field > span { font-size: var(--text-s); color: var(--graphite); }
+
+select {
+  min-height: var(--touch);
+  padding: 0 var(--gap-3);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--text-m) var(--mono);
+}
+
+.explain h3 { margin: var(--gap-5) 0 var(--gap-2); font-size: var(--text-l); }
+.explain h4 { margin: var(--gap-4) 0 var(--gap-2); font-size: var(--text-m); }
+.explain ul { margin: 0; padding-left: 1.1rem; }
+.explain li { margin-bottom: var(--gap-1); }
+.explain .congruences code { font-size: var(--text-m); }
+.explain .never summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch);
+  margin-top: var(--gap-3);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .segmented button[aria-pressed="false"]:hover { background: var(--fog); }
+  .table-view summary:hover { text-decoration: underline; }
+}

@@ -1,46 +1,33 @@
-"""The pages' JavaScript in a real browser: this server's Chrome (Edge where there is no
-Chrome; on 10.13.2.3 headless Edge prints nothing), headless, on 127.0.0.1 only, with a
-throwaway profile and its background networking switched off. Skipped without either.
+"""The pages in a real browser: this server's Chrome (Edge where there is no Chrome; headless
+Edge prints nothing on 10.13.2.3), headless, on 127.0.0.1 only, driven through its DevTools
+protocol (tests/cdp.py) with a throwaway profile. Skipped without either browser.
 
-1. tests/js/run.html runs the modules' tests and writes PASS/FAIL lines into the page.
-2. The real page from the real app runs under its own CSP with no error in the console."""
+1. tests/js/run.html runs the modules' tests.
+2. The Live tab, with a day of data, renders under its CSP (ECharts included) as a phone sees
+   it, with nothing in the console.
+3. While a game runs the wheel is shuttered and shows no start of A, B or C.
+4. The console check is not blind: it reports a CSP violation."""
 
 import contextlib
-import html
 import http.server
-import re
 import socket
-import subprocess
 import threading
 import time
 import urllib.parse
 from pathlib import Path
 
+import cdp
 import pytest
 import uvicorn
+from conftest import US, ready, start_msg
 
-from app.main import STATIC
+from app import schedule
+from app.main import STATIC, create_app
 
-BROWSERS = (Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
-            Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
-            Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
-            Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"))
-BROWSER = next((p for p in BROWSERS if p.exists()), None)
-pytestmark = pytest.mark.skipif(BROWSER is None, reason="needs Chrome or Edge")
+pytestmark = pytest.mark.skipif(cdp.BROWSER is None, reason="needs Chrome or Edge")
 JS_TESTS = Path(__file__).resolve().parent / "js"
-QUIET = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-         "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-pings",
-         "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--metrics-recording-only",
-         "--disable-features=Translate,OptimizationHints,MediaRouter", "--mute-audio"]
-
-
-def browser(url, profile, *extra, budget_ms=8000):
-    """Load url in the headless browser; returns the finished process (stdout: the DOM, if asked).
-    budget_ms: virtual time, for pages that finish loading; None for a page with an open stream
-    (virtual time stands still while a request is open), which then gets real time instead."""
-    wait = [f"--virtual-time-budget={budget_ms}"] if budget_ms else ["--timeout=6000"]
-    return subprocess.run([str(BROWSER), *QUIET, f"--user-data-dir={profile}", *wait, *extra, url],
-                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+LIVE_READY = ("document.querySelectorAll('#wheel .stamp').length > 0"
+              " && document.querySelectorAll('#next-list li').length === 5 && !!document.querySelector('#lanes canvas')")
 
 
 class Files(http.server.SimpleHTTPRequestHandler):
@@ -64,8 +51,7 @@ class Files(http.server.SimpleHTTPRequestHandler):
 @contextlib.contextmanager
 def files_server():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Files)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{server.server_address[1]}"
     finally:
@@ -73,56 +59,88 @@ def files_server():
         server.server_close()
 
 
-def test_the_modules_pass_their_tests_in_a_browser(tmp_path):
-    with files_server() as base:
-        run = browser(f"{base}/tests/js/run.html", tmp_path / "profile", "--dump-dom")
-    text = html.unescape(run.stdout)
-    done = re.search(r"DONE passed=(\d+) failed=(\d+)", text)
-    assert done, (text[-1500:], run.stderr[-1500:])
-    failures = re.findall(r"FAIL .*", text)
-    assert not failures and done[2] == "0", failures
-    assert int(done[1]) >= 18
-
-
-@pytest.fixture
-def app_url(make_app):
+@contextlib.contextmanager
+def serving(app):
+    """The app on a real uvicorn in a thread, on a free port of 127.0.0.1."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(make_app(), host="127.0.0.1", port=port, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 10
     while not server.started:
         assert time.monotonic() < deadline, "uvicorn did not start"
         time.sleep(0.05)
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    thread.join(10)
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(10)
 
 
-def console_problems(stderr):
-    """Console lines that report an error. A CSP violation reads "... violates the following
-    Content Security Policy directive ..." (seen with a deliberate one, 28 Nov)."""
-    return [line for line in stderr.splitlines() if "CONSOLE" in line
-            and re.search(r"violates|Content Security Policy|Refused|Uncaught|Error|Failed", line)]
+@contextlib.contextmanager
+def browser():
+    session = cdp.Session()
+    try:
+        yield session
+    finally:
+        session.close()
 
 
-def test_the_page_runs_under_its_csp_without_errors(app_url, tmp_path):
-    run = browser(f"{app_url}/", tmp_path / "profile", "--enable-logging=stderr", "--v=0", "--dump-dom", budget_ms=None)
-    assert not console_problems(run.stderr), console_problems(run.stderr)
-    dom = html.unescape(run.stdout)
-    assert re.search(r'<time id="clock"[^>]*>\d\d:\d\d:\d\d</time>', dom), dom[:1500]   # the modules run
-    # Chrome dumps the page at its load event, which can come before the stream's first
-    # message: "connecting" or "live", never "lost". A stream the CSP blocked would show in the
-    # console above; open, loss and reopen are tested in tests/js/net.test.js.
-    dot = re.search(r'class="dot" data-conn="(\w+)"', dom)
-    assert dot and dot[1] in ("connecting", "live"), dot and dot[0]
+@pytest.fixture
+def day_app(settings):
+    """An app on the real clock (the page mixes server times from answers and stream messages)
+    with today's starts of the 17 jobs and the last minute of A, B and C."""
+    app = create_app(settings, background=False)
+    now = time.time_ns() // 1000
+    day = schedule.today(now)
+    seq = iter(range(1, 10**6))
+    rows = [start_msg(j["job"], day["day_start_us"] + m * 60 * US + 1_000_000, kind="project", seq=next(seq))
+            for j in day["jobs"] for m in j["today"] if day["day_start_us"] + (m * 60 + 1) * US < now]
+    for s in range(now // US - 55, now // US):
+        for job, due in (("a", s % 4 == 2), ("b", s % 6 == 0), ("c", s % 10 == 3)):
+            if due:
+                rows.append(start_msg(job, s * US + 3_000, seq=next(seq)))
+    app.state.ingest.handle(rows)
+    return app
 
 
-def test_the_console_check_sees_a_csp_violation(tmp_path):
-    """The check above is not blind: an inline script under script-src 'none' is reported."""
-    run = browser("data:text/html,<meta http-equiv='Content-Security-Policy' content=\"script-src 'none'\">"
-                  "<script>1</script>", tmp_path / "profile", "--enable-logging=stderr", "--v=0", "--dump-dom",
-                  budget_ms=None)
-    assert console_problems(run.stderr), run.stderr[-500:]
+def test_the_modules_pass_their_tests_in_a_browser():
+    with files_server() as base, browser() as page:
+        assert page.open(f"{base}/tests/js/run.html", wait_for="document.getElementById('out').textContent.includes('DONE')")
+        text = page.evaluate("document.getElementById('out').textContent")
+    failures = [line for line in text.splitlines() if line.startswith("FAIL")]
+    assert not failures, failures
+    passed = int(text.rsplit("passed=", 1)[1].split()[0])
+    assert passed >= 30, text[-500:]
+
+
+def test_the_live_tab_renders_under_its_csp_as_a_phone_sees_it(day_app):
+    with serving(day_app) as url, browser() as page:
+        assert page.open(f"{url}/", cdp.PHONE, LIVE_READY), page.problems()
+        assert page.evaluate("document.querySelectorAll('#wheel .stamp').length") >= 20      # A, B, C of the last minute
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390                  # nothing wider than the phone
+        assert page.evaluate("document.querySelector('.dot').dataset.conn") == "live"
+        assert not page.problems(), page.problems()
+
+
+def test_while_the_game_runs_the_wheel_is_shuttered_and_empty(day_app):
+    game = day_app.state.game
+    ready(game)
+    game.start()
+    with serving(day_app) as url, browser() as page:
+        assert page.open(f"{url}/", cdp.PHONE, "document.querySelectorAll('#next-list li').length === 5"
+                                               " && document.querySelector('#wheel').classList.contains('is-hidden')")
+        time.sleep(1)
+        assert page.evaluate("document.querySelectorAll('#wheel .stamp').length") == 0
+        assert "hidden until the reveal" in page.evaluate("document.getElementById('wheel-caption').textContent")
+        assert not page.problems(), page.problems()
+
+
+def test_the_console_check_sees_a_csp_violation():
+    with browser() as page:
+        page.open("data:text/html,<meta http-equiv='Content-Security-Policy' content=\"script-src 'none'\">"
+                  "<script>1</script>", cdp.PHONE)
+        time.sleep(0.5)
+        assert any("Content Security Policy" in p for p in page.problems()), page.events[-5:]

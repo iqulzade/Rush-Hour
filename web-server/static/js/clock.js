@@ -62,3 +62,13 @@ const clockFormat = new Intl.DateTimeFormat("en-GB", {
 export function formatClock(epochMs) {
   return clockFormat.format(new Date(epochMs));
 }
+
+/** Hours and minutes on the servers' clock, e.g. "14:30". */
+export function formatHM(epochMs) {
+  return formatClock(epochMs).slice(0, 5);
+}
+
+/** Minute m of a day (0 to 1439) as "HH:MM". */
+export function formatMinute(m) {
+  return `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
+}

@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="/static/css/fonts.css">
 <link rel="stylesheet" href="/static/css/tokens.css">
 <link rel="stylesheet" href="/static/css/site.css">
+<link rel="stylesheet" href="/static/css/live.css">
 <script type="module" src="/static/js/app.js"></script>
 </head>
 <body>
@@ -31,10 +32,56 @@
 </header>
 
 <main id="main">
-  <section id="live" class="view" aria-labelledby="live-title">
-    <h2 id="live-title">Every job start, as it happens</h2>
-    <p>Our server runs 17 jobs on fixed schedules. This tab shows when each one starts, and
-      when two of them start in the same minute.</p>
+  <section id="live" class="view" aria-label="Live">
+    <article class="block" aria-labelledby="wheel-title">
+      <h2 id="wheel-title">This minute, second by second</h2>
+      <figure class="wheel-figure">
+        <svg id="wheel" class="wheel" role="img" aria-labelledby="wheel-title wheel-desc"><desc id="wheel-desc">Loading</desc></svg>
+        <figcaption>
+          <p class="legend"><b>A</b> every 4 s from second 2 · <b>B</b> every 6 s from second 0 ·
+            <b>C</b> once in every 10 s, at a random second</p>
+          <p id="wheel-caption" class="note">Each start of A, B or C is stamped on its second as it happens.</p>
+        </figcaption>
+      </figure>
+    </article>
+
+    <article class="block" aria-labelledby="next-title">
+      <h2 id="next-title">Next rush hours</h2>
+      <p class="lede">Minutes in which two or more of our 17 jobs start together.</p>
+      <ol id="next-list" class="board"></ol>
+      <p id="next-heavy" class="next-heavy"></p>
+    </article>
+
+    <article class="block" aria-labelledby="lanes-title">
+      <h2 id="lanes-title">Today, minute by minute</h2>
+      <p class="lede">Gray ticks: when a job is scheduled. Dots: when it really started. A line joins
+        jobs that start in the same minute, red when a heavy job is among them.</p>
+      <div class="segmented" role="group" aria-label="Time shown">
+        <button type="button" data-span="3h" aria-pressed="true">3 hours</button>
+        <button type="button" data-span="24h" aria-pressed="false">24 hours</button>
+      </div>
+      <div id="lanes" class="lanes" role="img" aria-label="Today's starts of the 17 jobs. The table below lists the minutes they share."></div>
+      <p id="lanes-readout" class="readout" aria-live="polite">Hover over or tap a tick, a dot or a line to read it.</p>
+      <details class="table-view">
+        <summary>Today's rush hours as a table</summary>
+        <div class="table-scroll">
+          <table id="shared-table">
+            <thead><tr><th scope="col">Minute</th><th scope="col">Jobs that start together</th><th scope="col">Heavy job</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </details>
+    </article>
+
+    <article class="block" aria-labelledby="explain-title">
+      <h2 id="explain-title">One job, explained</h2>
+      <p class="lede">Its schedule as a remainder, and the jobs it meets by the gcd rule. Tap a job's
+        name in the chart, or choose one here.</p>
+      <label class="field"><span>Job</span>
+        <select id="job-select"><option value="">Choose a job</option></select>
+      </label>
+      <section id="explain" class="explain" aria-live="polite"></section>
+    </article>
   </section>
 
   <section id="game" class="view" aria-labelledby="game-title" hidden>
