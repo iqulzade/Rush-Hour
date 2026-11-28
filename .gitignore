@@ -11,3 +11,5 @@ __pycache__/
 venv/
 .claude/settings.local.json
 CLAUDE.local.md
+# The user's presentation draft: ideas only, never committed, deleted at the end of the project.
+presentation/
