@@ -49,7 +49,7 @@ Don't push unless the user asks.
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
 | 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule left as it is | 63cfd07, 3c4e533 |
-| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 and 6.2 done, 6.3 next | 320ddc5, 8eb2005; see section 3 |
+| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 to 6.3 done, 6.4 next | 320ddc5, 8eb2005, fd6854d; see section 3 |
 
 What runs where:
 
@@ -65,8 +65,8 @@ What runs where:
 - **Cloudflare:** cache rule `Rush Hour: never cache`; rate rule `Rush Hour flood` (400 requests
   per 10 s per IP). It does not list `/api/schedule` and `/api/starts`, by the user's decision
   (section 3); the expression with them is in `docs/setup.md`, section 4 B.2.
-- **Tests:** `python -m pytest` in `web-server/`: 2604 passed with the 6.2 fix (2597 with the
-  6.1 tools). Ten of them (`tests/test_js.py`) drive headless Chrome.
+- **Tests:** `python -m pytest` in `web-server/`: 2606 passed with the 6.3 fix (2604 with the
+  6.2 fix). Ten of them (`tests/test_js.py`) drive headless Chrome.
 
 ## 3. What comes next
 
@@ -173,7 +173,7 @@ Sub-steps:
     judged at the classroom rehearsal. If it is slow then, there are two options: Cloudflare
     keeps `/static/` (the biggest gain, but it reverses "never cache" and needs a purge at each
     deploy), or the app serves the files from memory.
-- **6.3 Faults**, one game each, with 60 streaming phones unless noted:
+- **6.3 Faults: done on 28 Nov**, one game each, with 60 streaming phones unless noted:
   - **The agent's pause: done on 28 Nov (game 35).**
     - One background command, so that the game starts only if the pause was planned:
       `ssh -o BatchMode=yes cron bash rush/agent-pause.sh 120 75` (with the user's yes), then
@@ -209,8 +209,14 @@ Sub-steps:
         was down;
       - all 60 came back, the last 9.1 s after the app; no 429;
       - Q1 7 == 7, and the recount agreed.
-  - Wi-Fi (`--phones 1`, with 30 API players): the user's phone in airplane mode for about 30 s
-    while the game is Running, then back; it answers both questions.
+  - **Wi-Fi: done on 28 Nov (game 38).**
+    - The command: `test_game.py --games 1 --players 30 --phones 1`, with the Cloudflare
+      options.
+    - The user's phone joined by the stage view's QR, and was in airplane mode for about 30 s
+      while Running.
+    - All checks passed, and both of the phone's answers arrived: 31 and 26 answers, the
+      script's 30 and 25 plus the phone's.
+    - The user: the phone caught up in a few seconds, with no error and no reload.
 - **6.4 Class.** `docs/class.md`, then the classroom rehearsal on a day the user picks. The
   runbook says to show the QR a minute or so before Start, so that the class doesn't load the
   page in the same second.

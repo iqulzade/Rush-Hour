@@ -259,6 +259,8 @@ cookie (it asks on every load) and still refuses a forged cookie (401).
      within 9.1 s of the app, and Q1 was exact (7 == 7).
      - With 60 phones on one address (game 36), the 120 streams' reconnects most likely went over
        Cloudflare's rate rule (400 per 10 s), which then blocks the address for 10 s.
+   - A phone in airplane mode for about 30 s while Running (28 Nov, game 38) caught up in a few
+     seconds, with no error and no reload, and both its answers arrived.
 
 ## Sources
 
