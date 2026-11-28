@@ -243,7 +243,7 @@ def test_security_headers_on_every_api_response(client, path):
     assert r.headers["x-frame-options"] == "DENY"
     assert r.headers["referrer-policy"] == "no-referrer"
     assert r.headers["content-security-policy"] == "default-src 'none'; frame-ancestors 'none'"
-    assert r.headers["cache-control"] == "no-store"
+    assert r.headers.get_list("cache-control") == ["no-store"]
 
 
 def test_one_ip_may_read_the_state_more_than_300_times_a_minute(client):

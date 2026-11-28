@@ -142,9 +142,11 @@ class Streams:
         return httpx.AsyncClient(transport=httpx.MockTransport(self.answer), base_url="https://rush.test")
 
     async def answer(self, request):
-        headers = {"content-type": "text/event-stream", "cf-cache-status": "DYNAMIC"}
+        headers = {"content-type": "text/event-stream", "cf-cache-status": "DYNAMIC", "cache-control": "no-store"}
         if self.fault == "cached":
             headers["cf-cache-status"] = "HIT"
+        if self.fault == "no-cache":                       # a cache may keep a copy and check it
+            headers["cache-control"] = "no-cache"
         if self.fault == "compressed":
             headers["content-encoding"] = "identity"
         return httpx.Response(200, headers=headers, content=self.body(request))
@@ -194,7 +196,7 @@ def test_good_streams_pass(monkeypatch, capsys):
 
 @pytest.mark.parametrize("fault, text", [
     ("cut", "stayed open"), ("breaks", "stayed open"), ("silent", "longest silence"),
-    ("cached", "not cached"), ("compressed", "not compressed"), ("repeated", "each once"),
+    ("cached", "not cached"), ("no-cache", "not cached"), ("compressed", "not compressed"), ("repeated", "each once"),
     ("snapshot", "without a snapshot"), ("missed", "messages of the break"),
 ])
 def test_a_bad_stream_fails_its_check(monkeypatch, capsys, fault, text):

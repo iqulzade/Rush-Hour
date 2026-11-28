@@ -258,7 +258,8 @@ async def check_streams(site, report, seconds):
             report.check(s.longest < SILENCE_S, f"/stream/{name}: longest silence {s.longest:.1f} s (a ping is due every {PING_S} s)")
             answer = Answer(s.status, s.headers, "")
             report.check(s.headers.get("content-type", "").startswith("text/event-stream") and is_uncached(answer)
-                         and "content-encoding" not in s.headers, f"/stream/{name}: an event stream, not cached, not compressed")
+                         and s.headers.get("cache-control") == "no-store" and "content-encoding" not in s.headers,
+                         f"/stream/{name}: an event stream, not cached (no-store), not compressed")
         ids = numbers(live.events)
         report.check(len(ids) > 3 and ids == sorted(set(ids)), f"/stream/live: {len(ids)} ids, each once, in order")
         new = live.delays_ms[1:]

@@ -89,7 +89,8 @@ def read_lines(url, path, headers=None, until=": ping"):
     with httpx.Client(timeout=5) as c, c.stream("GET", url + path, headers=headers or {}) as r:
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/event-stream")
-        assert r.headers["cache-control"] == "no-cache"
+        # No cache may keep a copy, Cloudflare's included: exactly one no-store, no "no-cache".
+        assert r.headers.get_list("cache-control") == ["no-store"]
         assert "content-encoding" not in r.headers                    # no compression
         assert r.headers["x-content-type-options"] == "nosniff"       # the headers layer...
         assert r.headers["x-frame-options"] == "DENY"                 # ...lets streams through

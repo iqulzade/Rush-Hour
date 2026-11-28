@@ -52,8 +52,10 @@ class SecurityHeaders:
     """Adds security headers to every HTTP response. Pure ASGI on purpose: it changes only
     the response start, so SSE bodies stream through untouched (Starlette's
     BaseHTTPMiddleware and slowapi's middleware both get in the way of streaming). JSON
-    under /api/ is never stored by any cache; the pages of step 5 set their own policy.
-    With `hsts` (behind Cloudflare) browsers are told to use HTTPS only."""
+    under /api/ and the streams under /stream/ are never stored by any cache: no-store, which
+    Cloudflare obeys even where a cache rule makes the name cacheable. It replaces the streams'
+    own no-cache, with which Cloudflare kept a copy on 28 Nov. The pages of step 5 set their
+    own policy. With `hsts` (behind Cloudflare) browsers are told to use HTTPS only."""
 
     def __init__(self, app, hsts=False):
         self.app, self.hsts = app, hsts
@@ -63,14 +65,16 @@ class SecurityHeaders:
             return await self.app(scope, receive, send)
         path = scope["path"]
         extra = COMMON_HEADERS + (HSTS if self.hsts else [])
-        if path.startswith(("/api/", "/stream/")):
-            extra += DATA_HEADERS
-        if path.startswith("/api/"):
-            extra += NO_STORE
+        data = path.startswith(("/api/", "/stream/"))
+        if data:
+            extra += DATA_HEADERS + NO_STORE
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
-                message = {**message, "headers": [*message.get("headers", []), *extra]}
+                own = message.get("headers", [])
+                if data:                                   # ours replaces any cache-control of the route
+                    own = [h for h in own if h[0].lower() != b"cache-control"]
+                message = {**message, "headers": [*own, *extra]}
             await send(message)
 
         await self.app(scope, receive, send_with_headers)

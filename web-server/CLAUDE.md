@@ -108,8 +108,10 @@ would show when they start).
   problem but never echoes the input.
 - `security.SecurityHeaders` (pure ASGI, so streams are untouched) adds `nosniff`,
   `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer` everywhere,
-  `default-src 'none'` to `/api` and `/stream`, and `Cache-Control: no-store` to `/api`.
-  The pages of step 5 need their own Content-Security-Policy.
+  `default-src 'none'` and `Cache-Control: no-store` to `/api` and `/stream`. For the
+  streams it replaces FastAPI's `no-cache`: with that, Cloudflare kept copies of them on
+  28 Nov while a cache rule made the name cacheable by mistake. The pages of step 5 need
+  their own Content-Security-Policy.
 - Limits: join 120/min per IP; answer 20/min and `/api/me` 300/min per player; state,
   results and health 1200/min per IP (a class shares one IP). Wrong admin tokens: after
   10 a minute from one IP, more get 429; the right token always works. uvicorn takes at
