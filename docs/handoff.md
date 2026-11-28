@@ -88,7 +88,22 @@ a phone (build step 5.6)".
 - Before the deploy, `check_online.py --local` duly failed: the service's `index.html` and
   files were those of 9565aa6.
 
-**Next, in this order:**
+**28 Nov, done:** steps 1 to 5 below.
+- The user deployed 63cfd07 and started the tunnel. `check_online.py` passed every check, with
+  `--local` and through Cloudflare.
+- Game 1, by hand: everything held. The phone's countdown and the admin page's differ by under
+  0.2 s, and the user wants no change there.
+- The rate rule is not edited yet. The user asked why: it is the flood guard, not a capacity
+  limit, and Cloudflare counts only the paths it lists. Their decision is open.
+- Game 2, first try: the phone was not in time, so the script discarded game 10, as designed.
+  It showed a gap: a QR scanned into a page that is still open changes only the address after
+  "#", and the PIN did not reach the form. Fixed in the next commit (`GameTab.takePin`); the
+  browser test now scans a new game's QR into an open page.
+
+**Then:** the user deploys again and reloads the page on the phone once, so that it runs the new
+code. Then game 2 again (step 6), the rate rule (7, if the user edits it) and the tunnel (8).
+
+**The whole order:**
 1. **The user** runs `powershell -File deploy\web.ps1` as administrator, from the repo root.
    It refuses while there are uncommitted or untracked files, or while a game is running.
 2. **Claude** runs `check_online.py --local`: every check must pass now.

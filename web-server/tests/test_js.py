@@ -317,6 +317,14 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         assert until(page, view_is("join"))
         assert shown(page, "[data-view=join] [data-slot=again]")
         assert page.evaluate("document.querySelector('#join-nickname').value") == "Ayla"
+        # The next game's QR, scanned while this page is still open: only the part after "#"
+        # changes, so nothing reloads (the rehearsal of 28 Nov). Its PIN must reach the form.
+        new_pin = admin.get("/api/admin/status").json()["pin"]
+        assert new_pin != pin
+        page.evaluate(f"location.hash = '#game&pin={new_pin}'")
+        assert until(page, f"document.querySelector('#join-pin').value === '{new_pin}'"), \
+            page.evaluate("document.querySelector('#join-pin').value")
+        assert page.evaluate("location.hash") == "#game"                   # and it left the address bar
         assert admin.post("/api/admin/discard").status_code == 200
         assert until(page, view_is("discarded"))
         assert page.problems() == wrong_pin, page.problems()

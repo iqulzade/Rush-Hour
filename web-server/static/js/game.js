@@ -232,6 +232,14 @@ export class GameTab {
 
   // ---- the views ----------------------------------------------------------------------
 
+  /** A PIN from a scanned QR while the page is open: only the address after "#" changed, so
+      nothing reloads and no view is drawn again. It goes into the form at once; the newest QR
+      wins, also over a PIN typed or left there. */
+  takePin(pin) {
+    this.views.join.querySelector("#join-pin").value = pin;
+    this.fieldError("pin", null);
+  }
+
   fillJoin(node) {
     const pin = node.querySelector("#join-pin");
     const nickname = node.querySelector("#join-nickname");

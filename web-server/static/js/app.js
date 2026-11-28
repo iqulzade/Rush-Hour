@@ -29,7 +29,8 @@ function showTab(tab) {
 function route() {
   const { tab, pin } = parseHash(location.hash);
   if (pin) {
-    sessionStorage.setItem("rush.pin", pin);   // the Game tab fills it in
+    sessionStorage.setItem("rush.pin", pin);   // for a join form drawn later ...
+    gameTab.takePin(pin);                       // ... and the one there now: an open page does not reload
     history.replaceState(null, "", "#game");    // the PIN leaves the address bar
   }
   showTab(tab);
