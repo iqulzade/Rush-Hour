@@ -48,7 +48,7 @@ Don't push unless the user asks.
 | 5.3 Live tab: wheel, next rush hours, lanes, one job explained | done | 91fa4e8, 9565aa6 |
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
-| 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule is the user's decision | 63cfd07, 3c4e533 |
+| 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule left as it is | 63cfd07, 3c4e533 |
 | 6 Tests: 10 games, 60 players, faults, classroom rehearsal | later | |
 
 What runs where:
@@ -61,8 +61,8 @@ What runs where:
   script). `ssh cron rush-status` lists the sha256 of every deployed file.
 - **Tunnel:** `rush-tunnel` is installed, Manual, normally stopped.
 - **Cloudflare:** cache rule `Rush Hour: never cache`; rate rule `Rush Hour flood` (400 requests
-  per 10 s per IP). The rule still lacks `/api/schedule` and `/api/starts`, by the user's choice
-  so far (section 3); the full expression is in `docs/setup.md`, section 4 B.2.
+  per 10 s per IP). It does not list `/api/schedule` and `/api/starts`, by the user's decision
+  (section 3); the expression with them is in `docs/setup.md`, section 4 B.2.
 - **Tests:** `python -m pytest` in `web-server/`: 2571 passed with the 5.6 tools (2557 at
   d8c12be). Ten of them (`tests/test_js.py`) drive headless Chrome.
 
@@ -95,11 +95,12 @@ the rate rule with `--rate-rule`, and rehearse with two games.
   - Try 3, game 12: all checks passed (Q1 5 == 5, a recount from the stream equal, nothing
     leaked, the scores right). The phone, locked during Running and woken in Guessing, answered
     both questions: 31 and 26 answers, the script's 30 and 25 plus the phone's.
-- **Open: the rate rule.** The user asked why to add `/api/schedule` and `/api/starts`. The
-  answer: it is the flood guard, not a capacity limit. Cloudflare counts only the paths it
-  lists, and `/api/schedule` costs the app about 40 ms a call. Without them, only the app's own
-  limit holds (1200 per minute per address and route). If the user edits it, run
-  `check_online.py --rate-rule` once, with no game.
+- **The rate rule stays as it is** (the user's decision, 28 Nov). The user asked why to add
+  `/api/schedule` and `/api/starts`, and was told: the rule is the flood guard, not a capacity
+  limit. Cloudflare counts only the paths it lists, and `/api/schedule` costs the app about
+  40 ms a call. Without the two paths, only the app's own limit guards them (1200 per minute per
+  address and route). If the rule is ever edited, run `check_online.py --rate-rule` once, with
+  no game.
 - **For class:** after joining, close the stage view with Esc to see the game's state. Stop the
   tunnel after tests: `Stop-Service rush-tunnel`.
 
