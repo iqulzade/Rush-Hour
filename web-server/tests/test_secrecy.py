@@ -14,9 +14,10 @@ from app import streams
 from app.security import HIDDEN
 
 STATES = ("lobby", "running", "guessing", "locked", "revealed", "discarded")
+PAGES = {("GET", "/")}                   # files from disk, the same in every state (tested below)
 PUBLIC = {("GET", "/api/state"), ("POST", "/api/join"), ("POST", "/api/answer"), ("GET", "/api/me"),
           ("GET", "/api/results"), ("GET", "/api/health"), ("GET", "/stream/live"),
-          ("GET", "/stream/game")}
+          ("GET", "/stream/game")} | PAGES
 SECRET_KEYS = {"q1", "q2", "timeline", "meetings", "c_hits", "late_stamps", "missing",
                "late_starts", "late_warning", "leaderboard", "guesses", "score"}
 
@@ -89,7 +90,7 @@ def test_rest_routes_in_every_state(make_app, clock, state):
         drive(game, clock, state)
         ingest.handle(abc(clock, 10))
         bodies = {}
-        for method, path in sorted(PUBLIC):
+        for method, path in sorted(PUBLIC - PAGES):
             if path.startswith("/stream/"):
                 continue                                  # the streams are tried below
             if method == "GET":
@@ -104,6 +105,20 @@ def test_rest_routes_in_every_state(make_app, clock, state):
         assert bodies["/api/results"]["type"] == "results" and "score" in bodies["/api/me"]
     else:
         assert found == {}
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_the_pages_are_the_files_on_disk_in_every_state(make_app, clock, state):
+    """The pages hold no game data: whatever the state, the server sends the same file."""
+    from app.main import STATIC
+    app = make_app()
+    game, ingest = app.state.game, app.state.ingest
+    ready(game)
+    ingest.handle(abc(clock, 1))
+    drive(game, clock, state)
+    with TestClient(app) as client:
+        for _, path in sorted(PAGES):
+            assert client.get(path).content == (STATIC / "index.html").read_bytes()
 
 
 @pytest.mark.parametrize("channel", ("live", "game"))

@@ -6,3 +6,7 @@ cron-server/** text eol=lf
 *.timer text eol=lf
 rush-status text eol=lf
 *.ps1 text eol=crlf
+# Third-party files stay byte for byte as published (web-server/tests/test_vendor.py pins them).
+web-server/static/vendor/** -text
+web-server/static/fonts/** -text
+web-server/app/vendor/** -text

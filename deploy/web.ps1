@@ -1,8 +1,8 @@
 # Installs or updates the app on 10.13.2.3 as the Windows service rush-app. Run by a human, in
 # a PowerShell opened as administrator, from the repo root, while no game is running:
 #   powershell -File deploy\web.ps1
-# It puts exactly the committed state into C:\rush-app (git must be clean): the app and the
-# models, its own Python 3.12, the packages of requirements-service.txt (checked by SHA-256)
+# It puts exactly the committed state into C:\rush-app (git must be clean): the app, its pages
+# and the models, its own Python 3.12, the packages of requirements-service.txt (checked by SHA-256)
 # and WinSW 2.12.0 (checked by SHA-256), which runs the app. The service runs as LocalService
 # with its own ID, one right and a locked folder and registry key (service-lock.ps1). Its
 # three secrets are copied from web-server\secrets\dev.env; nothing is typed or shown.
@@ -81,9 +81,9 @@ if (-not (Test-Path $listed) -or (Get-FileHash $listed).Hash -ne (Get-FileHash $
     Copy-Item $packages $listed -Force
 }
 
-# The app and the models as they are in the commit.
+# The app, its pages and the models as they are in the commit.
 $package = Join-Path $env:TEMP "rush-web-$commit.tar"
-Invoke-Checked 'git archive' { git -C $repo archive --format=tar -o $package HEAD web-server/app shared }
+Invoke-Checked 'git archive' { git -C $repo archive --format=tar -o $package HEAD web-server/app web-server/static web-server/admin shared }
 foreach ($old in 'web-server', 'shared') {
     if (Test-Path (Join-Path $Root $old)) { Remove-Item -Recurse -Force (Join-Path $Root $old) }
 }

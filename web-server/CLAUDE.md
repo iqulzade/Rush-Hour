@@ -55,13 +55,16 @@ web-server/
                    limits, admin check
     clock.py       NTP offset to 10.13.2.4 every 64 s (the Start gate)
     db.py          schema and queries
-  static/          index.html (Live + Game tabs), admin.html, js/, css/   (step 5)
+  static/          the public page: index.html (Live + Game tabs), css/, js/ (ES modules),
+                   fonts/ and vendor/ (third-party, pinned: docs/vendor.md)
+  admin/           the admin page, served at /admin/ only on the admin name
   tools/           run_app.py (dev run), test_game.py (full test games),
                    check_stream.py (diagnosis: reads JOBS, see rule 7),
                    check_online.py (the site as seen from the internet; no secrets),
                    public_dns.py (the online checks' public name lookup),
                    make_dev_secrets.py (the user runs it once)
-  tests/
+  tests/           pytest; tests/js/ holds the modules' tests, which tests/test_js.py runs
+                   in headless Chrome on 127.0.0.1 (no Node here; headless Edge prints nothing)
   nats/            nats.conf, install-nats.ps1 (admin), setup_stream.py (JOBS stream +
                    rights check), check_starts.py (each start in a window stored once)
   data/            rush.db (git-ignored)
@@ -110,8 +113,9 @@ would show when they start).
   `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer` everywhere,
   `default-src 'none'` and `Cache-Control: no-store` to `/api` and `/stream`. For the
   streams it replaces FastAPI's `no-cache`: with that, Cloudflare kept copies of them on
-  28 Nov while a cache rule made the name cacheable by mistake. The pages of step 5 need
-  their own Content-Security-Policy.
+  28 Nov while a cache rule made the name cacheable by mistake. Everything else (the pages
+  and their files) gets `security.PAGE_CSP` (no inline script or style, nothing from other
+  sites), a Permissions-Policy that allows only Screen Wake Lock, and `no-cache`.
 - Limits: join 120/min per IP; answer 20/min and `/api/me` 300/min per player; state,
   results and health 1200/min per IP (a class shares one IP). Wrong admin tokens: after
   10 a minute from one IP, more get 429; the right token always works. uvicorn takes at

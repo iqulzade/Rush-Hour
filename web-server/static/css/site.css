@@ -1,0 +1,157 @@
+/* Shared base and the page shell (top bar, tabs, views). Phone first; colors and type only
+   from tokens.css. */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--text-m) / 1.5 var(--serif);
+}
+
+/* Every number, time, cron line and congruence is set in the typewriter face. */
+.num, time, code, kbd, samp, .mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+a { color: inherit; }
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  left: var(--gap-4);
+  top: -6rem;
+  z-index: 20;
+  padding: var(--gap-2) var(--gap-3);
+  background: var(--paper);
+  border: var(--rule);
+}
+.skip:focus { top: var(--gap-2); }
+
+/* ---- the top bar ------------------------------------------------------------------- */
+
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: var(--gap-4);
+  padding: max(var(--gap-3), env(safe-area-inset-top)) var(--gap-4) 0;
+  background: var(--paper);
+  border-bottom: var(--rule);
+}
+
+.brand {
+  margin: 0;
+  font-size: var(--text-l);
+  font-weight: 700;
+  line-height: 1.2;
+}
+.brand span {
+  font-weight: 400;
+  color: var(--graphite);
+}
+
+.status {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--gap-2);
+  font-size: var(--text-m);
+}
+
+/* The connection: a filled dot while the stream is open, an open one while it is not. */
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--graphite);
+}
+.dot[data-conn="live"] {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.dot[data-conn="lost"] { border-style: dashed; }
+
+.tabs {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: var(--gap-5);
+  margin-top: var(--gap-1);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+  padding: 0 var(--gap-1);
+  margin-bottom: -1px;
+  border-bottom: 3px solid transparent;
+  color: var(--graphite);
+  text-decoration: none;
+}
+.tab[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom-color: var(--ink);
+}
+
+/* ---- the views --------------------------------------------------------------------- */
+
+main {
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: var(--gap-5) var(--gap-4) calc(var(--gap-7) + env(safe-area-inset-bottom));
+}
+
+.view[hidden] { display: none; }
+
+h2 {
+  margin: 0 0 var(--gap-3);
+  font-size: var(--text-xl);
+  line-height: 1.15;
+}
+
+p { margin: 0 0 var(--gap-3); }
+
+.note {
+  color: var(--graphite);
+  font-size: var(--text-s);
+}
+
+@media (min-width: 900px) {
+  .bar { padding-left: var(--gap-6); padding-right: var(--gap-6); }
+  main { max-width: 64rem; padding-left: var(--gap-6); padding-right: var(--gap-6); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

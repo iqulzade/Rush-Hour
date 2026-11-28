@@ -46,6 +46,15 @@ COMMON_HEADERS = [(b"x-content-type-options", b"nosniff"), (b"x-frame-options", 
 DATA_HEADERS = [(b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'")]
 NO_STORE = [(b"cache-control", b"no-store")]
 HSTS = [(b"strict-transport-security", b"max-age=86400")]     # HTTPS only, for a day
+# The pages: scripts, styles, fonts and images only from this app, no inline code, requests
+# only back to it; forms never submit by themselves (the page sends them, so a PIN never ends
+# up in an address). Wake Lock keeps a phone awake during a game; nothing else is allowed.
+PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
+            "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+PAGE_HEADERS = [(b"content-security-policy", PAGE_CSP.encode()),
+                (b"permissions-policy", b"screen-wake-lock=(self), camera=(), microphone=(), "
+                                        b"geolocation=(), payment=(), usb=()")]
+NO_CACHE = [(b"cache-control", b"no-cache")]       # pages and files: asked again each time (ETag)
 
 
 class SecurityHeaders:
@@ -55,7 +64,8 @@ class SecurityHeaders:
     under /api/ and the streams under /stream/ are never stored by any cache: no-store, which
     Cloudflare obeys even where a cache rule makes the name cacheable. It replaces the streams'
     own no-cache, with which Cloudflare kept a copy on 28 Nov. The pages of step 5 set their
-    own policy. With `hsts` (behind Cloudflare) browsers are told to use HTTPS only."""
+    own policy. Everything else (the pages and their files) gets the pages' policy and
+    no-cache. With `hsts` (behind Cloudflare) browsers are told to use HTTPS only."""
 
     def __init__(self, app, hsts=False):
         self.app, self.hsts = app, hsts
@@ -65,15 +75,15 @@ class SecurityHeaders:
             return await self.app(scope, receive, send)
         path = scope["path"]
         extra = COMMON_HEADERS + (HSTS if self.hsts else [])
-        data = path.startswith(("/api/", "/stream/"))
-        if data:
+        if path.startswith(("/api/", "/stream/")):
             extra += DATA_HEADERS + NO_STORE
+        else:
+            extra += PAGE_HEADERS + NO_CACHE
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
-                own = message.get("headers", [])
-                if data:                                   # ours replaces any cache-control of the route
-                    own = [h for h in own if h[0].lower() != b"cache-control"]
+                # Ours replaces any cache-control of the route: exactly one per response.
+                own = [h for h in message.get("headers", []) if h[0].lower() != b"cache-control"]
                 message = {**message, "headers": [*own, *extra]}
             await send(message)
 
@@ -81,6 +91,7 @@ class SecurityHeaders:
 
 
 ADMIN_PATH = "/api/admin"
+ADMIN_PREFIXES = (ADMIN_PATH, "/admin")      # the admin API and the admin page
 
 
 class AdminNameOnly:
@@ -88,15 +99,16 @@ class AdminNameOnly:
     on this server sends (the app listens on 127.0.0.1 and the tunnel passes only the public
     name), and never for a request that came through Cloudflare: Cloudflare adds its cf-*
     headers to every request, and a visitor cannot remove them. Otherwise every method gets the
-    404 of an unknown path. It goes by the decoded path, as the router does, so odd spellings
-    of a URL cannot reach a route around it. Pure ASGI, so streams pass untouched."""
+    404 of an unknown path. The same holds for the admin page under /admin. It goes by the
+    decoded path, as the router does, so odd spellings of a URL cannot reach a route around
+    it. Pure ASGI, so streams pass untouched."""
 
     def __init__(self, app, admin_host):
         self.app, self.admin_host = app, admin_host
 
     async def __call__(self, scope, receive, send):
         app = self.app
-        if scope["type"] == "http" and scope["path"].startswith(ADMIN_PATH):
+        if scope["type"] == "http" and scope["path"].startswith(ADMIN_PREFIXES):
             name = Headers(scope=scope).get("host", "").split(":")[0]
             via_cloudflare = any(key.lower().startswith(b"cf-") for key, _ in scope["headers"])
             if name != self.admin_host or via_cloudflare:

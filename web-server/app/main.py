@@ -8,16 +8,19 @@ filter (security.public).
 import asyncio
 import contextlib
 import logging
+import mimetypes
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.sse import EventSourceResponse
 from pydantic import BaseModel, ConfigDict, Field
 from slowapi.errors import RateLimitExceeded
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.staticfiles import StaticFiles
 
 from . import clock, config, security, streams
 from .db import DB
@@ -27,6 +30,15 @@ from .ingest import Ingest
 log = logging.getLogger("rush")
 COOKIE_AGE_S = 6 * 3600
 MAX_BODY = 4096          # a join or an answer is under 200 bytes; nothing bigger is read
+WEB = Path(__file__).resolve().parents[1]
+STATIC = WEB / "static"  # the public page and its files
+ADMIN = WEB / "admin"    # the admin page: served only on the admin name (security.AdminNameOnly)
+
+# Windows may map .js to text/plain in its registry, and browsers refuse a module script of
+# that type; these are the types the pages need, whatever the registry says.
+for _type, _ext in (("text/javascript", ".js"), ("text/css", ".css"), ("text/html", ".html"),
+                    ("image/svg+xml", ".svg"), ("font/woff2", ".woff2"), ("text/plain", ".txt")):
+    mimetypes.add_type(_type, _ext)
 
 
 class JoinBody(BaseModel):
@@ -190,5 +202,14 @@ def create_app(settings=None, *, clock_us=None, background=True, guess_us=None):
     async def admin_discard():
         game.discard()
         return status()
+
+    # ---- pages (security.SecurityHeaders gives them their own CSP) ----
+
+    @app.get("/", include_in_schema=False)
+    async def index():
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/admin", StaticFiles(directory=ADMIN, html=True), name="admin")
 
     return app

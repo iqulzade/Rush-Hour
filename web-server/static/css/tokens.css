@@ -1,0 +1,39 @@
+/* The timetable look: the colors of the deck's theme "Rush Hour", Caladea for text and
+   Courier Prime for every number. Red (--signal) carries meaning only: the clock hand,
+   minutes with a heavy job, and after Reveal the A-B meetings and the right answer. */
+
+:root {
+  color-scheme: light;
+
+  --paper: #ffffff;        /* page: white, like the slides */
+  --fog: #f2f2f2;          /* panels, alternate lanes */
+  --rail: #d9d9d9;         /* rules, scheduled ticks, shared minutes */
+  --graphite: #595959;     /* secondary text (7:1 on paper) */
+  --ink: #262626;          /* text, real starts */
+  --signal: #c00000;       /* the one red */
+
+  --serif: "Caladea", Cambria, Georgia, "Times New Roman", serif;
+  --mono: "Courier Prime", "Courier New", ui-monospace, monospace;
+
+  --text-s: 0.875rem;      /* 14 px: captions and notes */
+  --text-m: 1.0625rem;     /* 17 px: body, inputs (iOS does not zoom at 16 px or more) */
+  --text-l: 1.25rem;       /* 20 px */
+  --text-xl: 1.75rem;      /* 28 px: section titles */
+  --text-xxl: 3.25rem;     /* 52 px: the countdown */
+
+  --gap-1: 4px;
+  --gap-2: 8px;
+  --gap-3: 12px;
+  --gap-4: 16px;
+  --gap-5: 24px;
+  --gap-6: 32px;
+  --gap-7: 48px;
+
+  --rule: 1px solid var(--rail);
+  --radius: 3px;
+  --touch: 44px;           /* the smallest thing a thumb has to hit */
+  --measure: 40rem;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --quick: 150ms;
+}
