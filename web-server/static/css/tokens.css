@@ -34,6 +34,6 @@
   --touch: 44px;           /* the smallest thing a thumb has to hit */
   --measure: 40rem;
 
-  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);   /* strong ease-out: quick to answer a tap */
   --quick: 150ms;
 }

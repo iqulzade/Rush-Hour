@@ -139,6 +139,17 @@ def test_answers_need_a_valid_player_cookie(app, client):
     assert forged.post("/api/answer", json={"question": 1, "value": 5}).status_code == 401
 
 
+def test_api_me_without_a_cookie_says_not_joined_and_refuses_a_forged_one(app, client):
+    """The page asks on every load, so a phone that never joined gets a plain answer, not an
+    error; a cookie that does not verify is refused as before."""
+    r = TestClient(app).get("/api/me")
+    assert r.status_code == 200 and r.json()["type"] == "me" and r.json()["joined"] is False
+    assert set(r.json()) == {"type", "joined", "server_time_us"}
+    forged = TestClient(app, cookies={security.COOKIE: "someone.AAAA"})
+    assert forged.get("/api/me").status_code == 401
+    assert player(app, client, "Ayla").get("/api/me").json()["joined"] is True
+
+
 def test_results_and_scores_only_after_reveal(app, client):
     phone = player(app, client, "Ayla")
     assert client.get("/api/results").status_code == 404

@@ -407,6 +407,9 @@ class Game:
                "players": self.db.player_count(r["id"]),
                "joining": r["state"] in ("lobby", "running"),
                "start_us": r["start_us"], "stop_us": r["stop_us"]}
+        if r["stop_us"] is not None:            # the counted seconds, by the one rule (window)
+            S, E = window(r["start_us"], r["stop_us"])
+            out["window"] = {"S": S, "E": E, "seconds": E - S}
         if r["state"] == "guessing":
             out["deadline_us"] = r["deadline_us"]
         return out
@@ -416,7 +419,7 @@ class Game:
         if player is None:
             raise GameError(401, "join a game first")
         answers = self.db.player_answers(player_id)
-        out = {"type": "me", "nickname": player["nickname"], "game_id": player["game_id"],
+        out = {"type": "me", "joined": True, "nickname": player["nickname"], "game_id": player["game_id"],
                "current": player["game_id"] == self.game_id,
                "answers": {str(q): v for q, (v, _) in sorted(answers.items())}}
         if out["current"] and self.state == "revealed":

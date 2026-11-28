@@ -8,8 +8,8 @@ import { Lanes } from "./lanes.js";
 import { Wheel } from "./wheel.js";
 
 /** Whether the wheel shows A, B and C: only once a game is revealed. The server keeps them
-    secret from Start to Reveal (rule 4); the page keeps them hidden before Start too, because a
-    minute of watching would show A and B starting together 5 times and give question 1 away. */
+    secret from Start to Reveal (rule 4); the page keeps them hidden before Start too, because
+    watching them for a minute would answer question 1 without the math. */
 export function wheelOpen(state) {
   return state === "revealed";
 }

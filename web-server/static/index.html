@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/static/css/tokens.css">
 <link rel="stylesheet" href="/static/css/site.css">
 <link rel="stylesheet" href="/static/css/live.css">
+<link rel="stylesheet" href="/static/css/game.css">
 <script type="module" src="/static/js/app.js"></script>
 </head>
 <body>
@@ -29,6 +30,7 @@
     <a class="tab" href="#live" aria-current="page">Live</a>
     <a class="tab" href="#game">Game</a>
   </nav>
+  <p id="bar-left" class="bar-left" aria-hidden="true" hidden><span class="num">1:00</span> to answer</p>
 </header>
 
 <main id="main">
@@ -84,9 +86,193 @@
     </article>
   </section>
 
-  <section id="game" class="view" aria-labelledby="game-title" hidden>
+  <section id="game" class="view" aria-labelledby="game-title" data-joined="false" hidden>
     <h2 id="game-title">The game</h2>
-    <p>Join with the PIN on the screen when the presenters ask you to.</p>
+    <ol id="route" class="route" aria-label="Where the game is">
+      <li data-step="lobby">Lobby</li>
+      <li data-step="running">Running</li>
+      <li data-step="guessing">Guessing</li>
+      <li data-step="locked">Locked</li>
+      <li data-step="revealed">Revealed</li>
+    </ol>
+    <p id="game-said" class="visually-hidden" role="status"></p>
+
+    <div data-view="loading">
+      <p class="note" data-slot="loading">Loading the game.</p>
+    </div>
+
+    <form data-view="join" class="join" novalidate hidden>
+      <h3>Join the game</h3>
+      <p class="note" data-slot="again" hidden>A new game has started. Join it with the PIN on the screen.</p>
+      <label class="field" for="join-pin"><span>PIN</span>
+        <input id="join-pin" class="pin num" name="pin" inputmode="numeric" autocomplete="off"
+               maxlength="6" spellcheck="false" enterkeyhint="next" aria-describedby="join-pin-error">
+      </label>
+      <p id="join-pin-error" class="field-error" hidden></p>
+      <label class="field" for="join-nickname"><span>Nickname</span>
+        <input id="join-nickname" name="nickname" autocomplete="nickname" maxlength="16" spellcheck="false"
+               autocapitalize="words" enterkeyhint="go" aria-describedby="join-nickname-help join-nickname-error">
+      </label>
+      <p id="join-nickname-help" class="note">Up to 16 characters: letters, digits, spaces and - _ .</p>
+      <p id="join-nickname-error" class="field-error" hidden></p>
+      <button type="submit" class="primary">Join</button>
+      <p class="form-error" role="alert" hidden></p>
+    </form>
+
+    <div data-view="lobby" hidden>
+      <p class="say">You're in as <b data-slot="nickname"></b>.</p>
+      <p>The game starts soon. Keep this page open.</p>
+      <p><span class="num" data-slot="players">0</span> <span data-slot="players-word">players</span> in this game.</p>
+      <section class="ahead" aria-labelledby="ahead-lobby">
+        <h3 id="ahead-lobby">After Stop you answer</h3>
+        <ol class="questions">
+          <li>How many times did A and B start in the same second?</li>
+          <li>How many times did C start in the same second as A or B?</li>
+        </ol>
+      </section>
+    </div>
+
+    <div data-view="running" hidden>
+      <p class="say">A, B and C are running.</p>
+      <p>Their starts are hidden until the reveal.</p>
+      <p class="clock-line"><span class="label">Running for</span>
+        <span class="big num" data-slot="since">0:00</span></p>
+      <p class="note">Started at <time data-slot="started"></time>. When the presenters press Stop,
+        the countdown starts and you answer:</p>
+      <ol class="questions">
+        <li>How many times did A and B start in the same second?</li>
+        <li>How many times did C start in the same second as A or B?</li>
+      </ol>
+    </div>
+
+    <div data-view="guessing" hidden>
+      <div class="countdown">
+        <p class="label" id="countdown-label">Time left to answer</p>
+        <p class="big num" role="timer" aria-labelledby="countdown-label" data-slot="left">1:00</p>
+        <div class="track" aria-hidden="true"><div class="fill" data-slot="fill"></div></div>
+      </div>
+      <p class="say if-not-joined">The game has stopped and joining is closed. The results come at the reveal.</p>
+      <section class="window" aria-labelledby="window-title">
+        <h3 id="window-title">The counted seconds</h3>
+        <p class="span num"><time data-slot="from"></time> to <time data-slot="to"></time></p>
+        <p class="note"><span class="num" data-slot="seconds"></span> seconds: from the first full second
+          after Start (<time data-slot="start-at"></time>) up to the second in which Stop was pressed
+          (<time data-slot="stop-at"></time>), without it.</p>
+      </section>
+      <form class="answer if-joined" data-q="1" novalidate>
+        <label for="answer-1"><span class="qn num">1</span>
+          How many times did A and B start in the same second?</label>
+        <div class="answer-row">
+          <input id="answer-1" class="num" inputmode="numeric" autocomplete="off" maxlength="4"
+                 enterkeyhint="send" aria-describedby="answer-1-note">
+          <button type="submit" class="primary">Send</button>
+        </div>
+        <p id="answer-1-note" class="field-note" aria-live="polite"></p>
+      </form>
+      <form class="answer if-joined" data-q="2" novalidate>
+        <label for="answer-2"><span class="qn num">2</span>
+          How many times did C start in the same second as A or B?</label>
+        <div class="answer-row">
+          <input id="answer-2" class="num" inputmode="numeric" autocomplete="off" maxlength="4"
+                 enterkeyhint="send" aria-describedby="answer-2-note">
+          <button type="submit" class="primary">Send</button>
+        </div>
+        <p id="answer-2-note" class="field-note" aria-live="polite"></p>
+      </form>
+      <p class="note if-joined">Each answer can be sent once. Question 1 is worth up to 1000 points
+        and question 2 up to 2000; each unit off costs a tenth of them.</p>
+    </div>
+
+    <div data-view="locked" hidden>
+      <p class="say">Answers are in.</p>
+      <p>Counting the server's log. The presenters show the results once the counts are final.</p>
+      <dl class="your-answers if-joined">
+        <dt>Your answer to 1</dt><dd class="num" data-slot="mine-1">none</dd>
+        <dt>Your answer to 2</dt><dd class="num" data-slot="mine-2">none</dd>
+      </dl>
+    </div>
+
+    <div data-view="revealed" hidden>
+      <p class="note" data-slot="results-wait">Loading the results.</p>
+      <div data-slot="results" hidden>
+        <section class="you if-joined" aria-label="Your result">
+          <p class="rank"><span class="big num" data-slot="rank"></span>
+            <span>of <span class="num" data-slot="of"></span></span></p>
+          <p><b data-slot="nickname"></b>, <span class="num" data-slot="total"></span> points.</p>
+        </section>
+        <p class="note if-not-joined">You did not play in this game. This is how it went.</p>
+
+        <section class="results-part" aria-labelledby="counts-title">
+          <h3 id="counts-title">The answers</h3>
+          <div class="table-scroll">
+            <table class="counts">
+              <thead><tr><th scope="col">Question</th><th scope="col">Model</th><th scope="col">Server's log</th>
+                <th scope="col" class="if-joined">You</th><th scope="col" class="if-joined">Points</th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><span class="qn num">1</span> A and B</th><td class="num" data-slot="q1-model"></td>
+                  <td class="num" data-slot="q1-log"></td><td class="num if-joined" data-slot="q1-you"></td>
+                  <td class="num if-joined" data-slot="q1-points"></td></tr>
+                <tr><th scope="row"><span class="qn num">2</span> C with A or B</th><td class="num" data-slot="q2-model"></td>
+                  <td class="num" data-slot="q2-log"></td><td class="num if-joined" data-slot="q2-you"></td>
+                  <td class="num if-joined" data-slot="q2-points"></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">Points come from the server's log: each unit off costs a tenth.
+            Question 2's model is an expected value, because C starts at a random second.</p>
+          <div class="differs" data-slot="differs" hidden>
+            <p><b>The model and the log differ for question 1.</b> These starts of A or B were not
+              stamped in their scheduled second:</p>
+            <ul data-slot="late"></ul>
+          </div>
+        </section>
+
+        <section class="results-part" aria-labelledby="grid-title">
+          <h3 id="grid-title">Every counted second</h3>
+          <p class="lede">One row per minute, one column per second. <span class="key key-meet">Red</span>:
+            A and B started in the same second. <span class="key key-hit">Ringed</span>: C started in a
+            second with A or B. Gray: not counted.</p>
+          <div id="grid" class="grid" role="img" aria-describedby="grid-summary" tabindex="0"></div>
+          <p id="grid-readout" class="readout" aria-live="polite">Tap a second to read it.</p>
+          <p id="grid-summary" data-slot="meet-line"></p>
+          <details class="table-view">
+            <summary>The seconds that counted, as a list</summary>
+            <div data-slot="grid-list"></div>
+          </details>
+        </section>
+
+        <section class="results-part" aria-labelledby="guesses-title">
+          <h3 id="guesses-title">Everybody's answers</h3>
+          <figure class="guesses-figure">
+            <figcaption><span class="qn num">1</span> A and B</figcaption>
+            <div id="guesses-1" class="guesses" role="img"></div>
+            <p class="note" data-slot="guesses-1-note"></p>
+          </figure>
+          <figure class="guesses-figure">
+            <figcaption><span class="qn num">2</span> C with A or B</figcaption>
+            <div id="guesses-2" class="guesses" role="img"></div>
+            <p class="note" data-slot="guesses-2-note"></p>
+          </figure>
+        </section>
+
+        <section class="results-part" aria-labelledby="top-title">
+          <h3 id="top-title">Top 10</h3>
+          <div class="table-scroll">
+            <table class="top">
+              <thead><tr><th scope="col">#</th><th scope="col">Nickname</th><th scope="col">1</th>
+                <th scope="col">2</th><th scope="col">Points</th></tr></thead>
+              <tbody data-slot="top"></tbody>
+            </table>
+          </div>
+          <p data-slot="below-top" hidden></p>
+        </section>
+      </div>
+    </div>
+
+    <div data-view="discarded" hidden>
+      <p class="say">This game ended without results.</p>
+      <p>Wait for the next one: the presenters start it with a new PIN.</p>
+    </div>
   </section>
 
   <noscript><p class="note">This page needs JavaScript to show the server live.</p></noscript>

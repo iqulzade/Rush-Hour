@@ -97,7 +97,7 @@ a { color: inherit; }
 .dot[data-conn="lost"] { border-style: dashed; }
 
 .tabs {
-  grid-column: 1 / -1;
+  grid-column: 1;
   display: flex;
   gap: var(--gap-5);
   margin-top: var(--gap-1);
@@ -119,6 +119,16 @@ a { color: inherit; }
   border-bottom-color: var(--ink);
 }
 
+/* While guessing, the time left stays in sight in the bar. */
+.bar-left {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
+  margin: 0;
+  font-size: var(--text-s);
+}
+.bar-left .num { font-size: var(--text-m); font-weight: 700; }
+
 /* ---- the views --------------------------------------------------------------------- */
 
 main {
@@ -128,6 +138,7 @@ main {
 }
 
 .view[hidden] { display: none; }
+.view { scroll-margin-top: 12rem; }   /* #live, #game: the page stays at its top */
 
 h2 {
   margin: 0 0 var(--gap-3);

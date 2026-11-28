@@ -145,6 +145,10 @@ def create_app(settings=None, *, clock_us=None, background=True, guess_us=None):
     @app.get("/api/me")
     @limiter.limit("300/minute", key_func=security.player_or_ip)
     async def me(request: Request):
+        """A phone without a player cookie is told so plainly (it asks on every page load); a
+        cookie that is forged or unknown is still refused (401)."""
+        if security.COOKIE not in request.cookies:
+            return shown({"type": "me", "joined": False})
         return shown(game.me(security.player_id(request)))
 
     @app.get("/api/results")

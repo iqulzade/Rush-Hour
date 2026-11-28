@@ -8,10 +8,18 @@ protocol (tests/cdp.py) with a throwaway profile. Skipped without either browser
    of A, B and C and the seconds in which they met during the game.
 3. Before a reveal (Lobby, a running game, a discarded one) the wheel is shuttered and shows no
    start of A, B or C, although the server sends them in Lobby.
-4. The console check is not blind: it reports a CSP violation."""
+4. The Game tab on a phone, through a whole game moved by the admin API: the PIN from the QR
+   link, a refused and an accepted join, the running clock, the counted seconds, both answers
+   sent once and stored, Locked at the deadline, the reveal, a new game and a discarded one.
+5. A revealed game with four players shows what the server counted and scored: the rank, the
+   grid's meetings, everybody's answers, the top 10; without the cookie, no "you" anywhere.
+   After Stop a phone that has not joined sees the countdown, but no answer form.
+6. The console check is not blind: it reports a CSP violation."""
 
 import contextlib
+import datetime
 import http.server
+import re
 import socket
 import threading
 import time
@@ -19,11 +27,12 @@ import urllib.parse
 from pathlib import Path
 
 import cdp
+import httpx
 import pytest
 import uvicorn
-from conftest import US, ready, start_msg
+from conftest import AUTH, US, ready, start_msg
 
-from app import schedule
+from app import schedule, security
 from app.main import STATIC, create_app
 
 pytestmark = pytest.mark.skipif(cdp.BROWSER is None, reason="needs Chrome or Edge")
@@ -100,19 +109,82 @@ class PastClock:
         return time.time_ns() // 1000 - self.back_us
 
 
-def reveal_a_game_played_in_the_past(app):
-    """Start 200 s ago, Stop 130 s ago, Locked 60 s ago, revealed now."""
+def play_in_the_past(app, answers=None):
+    """Players join 210 s ago; Start 200 s ago, Stop 130 s ago; they answer 100 s ago; Locked
+    60 s ago, revealed now. answers: {nickname: (answer 1, answer 2)}, None for no answer.
+    Returns the players' ids."""
     game = app.state.game
     clock = game.now_us
-    for back_s, step in ((200, game.start), (130, game.stop), (60, game.lock_if_due)):
-        clock.back_us = back_s * US
-        if step == game.start:
-            ready(game)
-        step()
+    clock.back_us = 210 * US
+    ids = {name: game.join(game.row["pin"], name)[0] for name in answers or {}}
+    clock.back_us = 200 * US
+    ready(game)
+    game.start()
+    clock.back_us = 130 * US
+    game.stop()
+    clock.back_us = 100 * US
+    for name, values in (answers or {}).items():
+        for question, value in enumerate(values, 1):
+            if value is not None:
+                game.answer(ids[name], question, value)
+    clock.back_us = 60 * US
+    game.lock_if_due()
     game.set_watermark(game.row["stop_us"] + 2 * US)
     clock.back_us = 0
     game.reveal()
-    return game
+    return ids
+
+
+def reveal_a_game_played_in_the_past(app):
+    play_in_the_past(app)
+    return app.state.game
+
+
+# ---- driving the page ------------------------------------------------------------------
+
+def until(page, expression, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if page.evaluate(f"!!({expression})"):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def text(page, selector):
+    return " ".join((page.evaluate(f"document.querySelector({selector!r}).textContent") or "").split())
+
+
+def shown(page, selector):
+    return page.evaluate(f"!!document.querySelector({selector!r}).offsetParent")
+
+
+def fill(page, selector, value):
+    page.evaluate(f"document.querySelector({selector!r}).value = {value!r}")
+
+
+def click(page, selector):
+    page.evaluate(f"document.querySelector({selector!r}).click()")
+
+
+VIEW = "[...document.querySelectorAll('#game [data-view]')].find((n) => !n.hidden)?.dataset.view"
+
+
+def view_is(name):
+    return f"{VIEW} === {name!r}"
+
+
+def slot_text_is(slot, pattern):
+    """JS: the text of [data-slot=slot] matches the regular expression pattern."""
+    return f"new RegExp({pattern!r}).test(document.querySelector('[data-slot={slot}]').textContent)"
+
+
+def baku(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone(datetime.timedelta(hours=4))).strftime("%H:%M:%S")
+
+
+def ordinal(n):
+    return f"{n}{'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
 @pytest.fixture
@@ -170,6 +242,125 @@ def test_before_a_reveal_the_wheel_is_shuttered_and_empty(day_app, state):
         time.sleep(1)
         assert page.evaluate("document.querySelectorAll('#wheel .stamp, #wheel .bridge').length") == 0
         assert "hidden until a game is revealed" in page.evaluate("document.getElementById('wheel-caption').textContent")
+        assert not page.problems(), page.problems()
+
+
+def test_a_player_joins_answers_and_sees_the_reveal(settings):
+    """One phone through a whole game; the admin's moves go through the admin API, as on the day."""
+    app = create_app(settings, background=False, guess_us=4 * US)
+    game = app.state.game
+    ready(game)
+    pin = game.row["pin"]
+    results_shown = view_is("revealed") + " && !document.querySelector('[data-slot=results]').hidden"
+    with serving(app) as url, browser() as page, httpx.Client(base_url=url, headers=AUTH) as admin:
+        assert page.open(f"{url}/#game&pin={pin}", cdp.PHONE, f"document.querySelector('#join-pin').value === '{pin}'")
+        assert page.evaluate("location.hash") == "#game"                   # the PIN left the address bar
+        assert until(page, view_is("join"))
+        fill(page, "#join-pin", "000000" if pin != "000000" else "111111")
+        fill(page, "#join-nickname", "  Ayla  ")
+        click(page, ".join button[type=submit]")
+        assert until(page, "!document.querySelector('#join-pin-error').hidden")
+        assert "does not match" in text(page, "#join-pin-error")
+        wrong_pin = page.problems()                                         # the browser logs the refusal
+        assert len(wrong_pin) == 1 and "status of 403" in wrong_pin[0], wrong_pin
+        assert page.evaluate("document.querySelector('#join-pin').getAttribute('aria-invalid')") == "true"
+        fill(page, "#join-pin", pin)
+        click(page, ".join button[type=submit]")
+        assert until(page, view_is("lobby")), page.problems()
+        assert text(page, "[data-view=lobby] [data-slot=nickname]") == "Ayla"
+        assert until(page, slot_text_is("players", "^1$"))
+        assert [name for _, name, _ in game.db.players(game.game_id)] == ["Ayla"]
+
+        ready(game)                                                         # a fresh watermark for Start
+        assert admin.post("/api/admin/start").status_code == 200
+        assert until(page, view_is("running"))
+        assert until(page, slot_text_is("since", r"^\d+:\d\d$"))
+        time.sleep(2.2)                                                     # a counted second or two
+        click(page, ".tab[href='#live']")                                   # watching the Live tab at Stop ...
+        assert until(page, "!document.querySelector('#live').hidden")
+        assert admin.post("/api/admin/stop").status_code == 200
+        assert until(page, view_is("guessing") + " && !document.querySelector('#game').hidden")   # ... back to the answers
+        assert page.evaluate("location.hash") == "#game"
+        assert text(page, "#game-said").startswith("Stop was pressed. Answer now")              # and a screen reader hears it
+        assert shown(page, "#bar-left")                                     # the time left stays in the bar
+        window = game.public_state()["window"]
+        assert text(page, "[data-slot=from]") == baku(window["S"])
+        assert text(page, "[data-slot=to]") == baku(window["E"] - 1)
+        assert text(page, "[data-slot=seconds]") == str(window["seconds"])
+        assert re.fullmatch(r"0:0[0-4]", text(page, "[data-slot=left]")), text(page, "[data-slot=left]")
+        fill(page, "#answer-1", "5")
+        click(page, "[data-q='1'] button")
+        fill(page, "#answer-2", "two")
+        click(page, "[data-q='2'] button")
+        assert "0 to 9999" in text(page, "#answer-2-note")                # refused before anything is sent
+        fill(page, "#answer-2", "2")
+        click(page, "[data-q='2'] button")
+        assert until(page, "['#answer-1-note', '#answer-2-note'].every((s) => document.querySelector(s).textContent.startsWith('Sent at'))")
+        assert sorted((q, v) for _, q, v, _ in game.db.answers(game.game_id)) == [(1, 5), (2, 2)]
+        assert not shown(page, "[data-q='1'] button")                      # once only
+        assert until(page, view_is("locked"), timeout=8)
+        assert text(page, "[data-slot=mine-1]") == "5" and text(page, "[data-slot=mine-2]") == "2"
+
+        game.set_watermark(game.row["stop_us"] + 2 * US)                    # counts final
+        assert admin.post("/api/admin/reveal").status_code == 200
+        assert until(page, results_shown)
+        assert text(page, "[data-slot=rank]") == "1st"
+        assert "Ayla (you)" in text(page, "table.top")
+        assert text(page, "[data-slot=q1-you]") == "5"
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390
+        assert page.problems() == wrong_pin, page.problems()               # nothing else
+
+        assert admin.post("/api/admin/new-game").status_code == 200
+        assert until(page, view_is("join"))
+        assert shown(page, "[data-view=join] [data-slot=again]")
+        assert page.evaluate("document.querySelector('#join-nickname').value") == "Ayla"
+        assert admin.post("/api/admin/discard").status_code == 200
+        assert until(page, view_is("discarded"))
+        assert page.problems() == wrong_pin, page.problems()
+
+
+def test_the_reveal_shows_what_the_server_counted_and_scored(day_app, settings):
+    ids = play_in_the_past(day_app, {"Ayla": (6, 2), "Kamal": (5, 1), "Leyla": (12, None), "Nigar": (None, None)})
+    results = day_app.state.game.results()
+    rank = next(row["rank"] for row in results["leaderboard"] if row["nickname"] == "Ayla")
+    results_shown = view_is("revealed") + " && !document.querySelector('[data-slot=results]').hidden"
+    with serving(day_app) as url, browser() as page:
+        page.send("Network.setCookie", name=security.COOKIE, value=security.sign(ids["Ayla"], settings.cookie_key),
+                  url=url, httpOnly=True)
+        assert page.open(f"{url}/#game", cdp.PHONE, results_shown), page.problems()
+        assert text(page, "[data-slot=rank]") == ordinal(rank)
+        assert text(page, "[data-slot=of]") == "4"
+        assert text(page, "[data-slot=q1-log]") == str(results["q1"]["log"])
+        assert text(page, "[data-slot=q1-model]") == str(results["q1"]["model"])
+        assert page.evaluate("document.querySelectorAll('#grid .g-meet').length") == len(results["meetings"]) > 0
+        assert page.evaluate("document.querySelectorAll('#guesses-1 .d-dot').length") == 3
+        assert page.evaluate("document.querySelectorAll('#guesses-2 .d-dot').length") == 2
+        assert page.evaluate("document.querySelectorAll('table.top tbody tr').length") == 4
+        assert "Ayla (you)" in text(page, "table.top")
+        assert page.evaluate("document.querySelectorAll('#guesses-1 .d-you-label').length") == 1
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390
+        assert not page.problems(), page.problems()
+
+        page.send("Network.clearBrowserCookies")                          # a phone that did not play
+        page.open("about:blank", cdp.PHONE)                                 # the same address again would not reload
+        assert page.open(f"{url}/#game", cdp.PHONE, results_shown)
+        assert shown(page, "[data-view=revealed] .if-not-joined") and not shown(page, ".you")
+        assert "(you)" not in text(page, "table.top")
+        assert page.evaluate("document.querySelectorAll('#guesses-1 .d-you-label').length") == 0
+        assert not page.problems(), page.problems()
+
+
+def test_after_stop_a_phone_that_did_not_join_sees_the_countdown_but_no_form(day_app):
+    game = day_app.state.game
+    ready(game)
+    game.start()
+    time.sleep(1.1)
+    game.stop()                                       # no event loop here: no deadline timer, Guessing stays
+    with serving(day_app) as url, browser() as page:
+        assert page.open(f"{url}/#game", cdp.PHONE, view_is("guessing"))
+        assert shown(page, "[data-view=guessing] .say.if-not-joined")
+        assert not shown(page, "form.answer")
+        assert until(page, slot_text_is("left", r"^[01]:\d\d$"))
         assert not page.problems(), page.problems()
 
 

@@ -1,0 +1,287 @@
+/* The Game tab: the line of states, joining, the countdown and the answers, and the reveal.
+   Colors and type only from tokens.css; red only for meaning (an error, A and B together,
+   the count itself). */
+
+#game [hidden] { display: none !important; }
+#game[data-joined="false"] .if-joined,
+#game[data-joined="true"] .if-not-joined { display: none !important; }
+
+#game h3 {
+  margin: 0 0 var(--gap-2);
+  font-size: var(--text-l);
+  line-height: 1.2;
+}
+
+/* A view that appears slides in a little: the state has changed (rare, so it may move). */
+#game [data-view]:not([hidden]) { animation: view-in 220ms var(--ease-out); }
+@keyframes view-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+.say {
+  font-size: var(--text-l);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.label {
+  display: block;
+  color: var(--graphite);
+  font-size: var(--text-s);
+}
+
+.big {
+  font-family: var(--mono);
+  font-size: var(--text-xxl);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- the line of states, like the stops of a timetable -------------------------------- */
+
+.route {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  margin: 0 0 var(--gap-5);
+  padding: 0;
+  list-style: none;
+  font: clamp(11px, 3.1vw, 14px) / 1.2 var(--mono);
+  color: var(--graphite);
+}
+.route li {
+  position: relative;
+  padding-top: 20px;
+  text-align: center;
+}
+.route li::before {                    /* the stop */
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 3px;
+  left: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--rail);
+  border-radius: 50%;
+  background: var(--paper);
+}
+.route li::after {                     /* the line on to the next stop */
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 100%;
+  border-top: 2px solid var(--rail);
+}
+.route li:last-child::after { display: none; }
+.route li.done::before { border-color: var(--graphite); background: var(--graphite); }
+.route li.done::after { border-top-color: var(--graphite); }
+.route li[aria-current="step"] { color: var(--ink); font-weight: 700; }
+.route li[aria-current="step"]::before {
+  top: 1px;
+  left: calc(50% - 8px);
+  width: 16px;
+  height: 16px;
+  border-color: var(--ink);
+  background: var(--ink);
+}
+.route.is-void { opacity: 0.45; }
+
+/* ---- forms ------------------------------------------------------------------------------ */
+
+.join {
+  display: grid;
+  gap: var(--gap-2);
+  max-width: 22rem;
+}
+.join .field { margin-top: var(--gap-2); }
+.join .note { margin: 0; }
+
+#game input {
+  min-height: 48px;
+  width: 100%;
+  padding: 0 var(--gap-3);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--text-l) var(--serif);
+}
+#game input.num { font-family: var(--mono); }
+#game input.pin {
+  width: 8em;
+  letter-spacing: 0.25em;
+  font-weight: 700;
+}
+#game input[aria-invalid="true"] { border: 2px solid var(--signal); }
+#game input[readonly] { background: var(--fog); border-color: var(--rail); }
+#game input:disabled { background: var(--fog); border-color: var(--rail); color: var(--graphite); }
+
+.primary {
+  min-height: 48px;
+  padding: 0 var(--gap-5);
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: var(--paper);
+  font: 700 var(--text-m) var(--serif);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--quick) var(--ease-out);
+}
+.primary:active { transform: scale(0.97); }
+.primary:disabled { opacity: 0.45; cursor: default; transform: none; }
+.join .primary { justify-self: start; margin-top: var(--gap-3); }
+
+.field-error, .form-error, .field-note.is-error {
+  margin: 0;
+  color: var(--signal);
+  font-size: var(--text-s);
+  font-weight: 700;
+}
+.field-note { min-height: 1.5em; margin: var(--gap-1) 0 0; font-size: var(--text-s); }
+
+/* ---- questions, the countdown and the answers ------------------------------------------ */
+
+.questions {
+  margin: 0 0 var(--gap-3);
+  padding: 0;
+  list-style: none;
+  counter-reset: question;
+}
+.questions li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--gap-2);
+  align-items: baseline;
+  margin-bottom: var(--gap-2);
+  counter-increment: question;
+}
+.questions li::before {               /* numbered like the answer forms */
+  content: counter(question);
+  display: inline-grid;
+  place-items: center;
+  width: 1.5em;
+  height: 1.5em;
+  border: 1.5px solid var(--ink);
+  border-radius: 2px;
+  font: 700 var(--text-m) / 1 var(--mono);
+}
+.ahead { margin-top: var(--gap-5); padding-top: var(--gap-4); border-top: var(--rule); }
+
+.qn {                                  /* a question's number, set like a platform sign */
+  display: inline-grid;
+  place-items: center;
+  width: 1.5em;
+  height: 1.5em;
+  margin-right: var(--gap-1);
+  border: 1.5px solid var(--ink);
+  border-radius: 2px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.clock-line { margin: var(--gap-4) 0; }
+
+.countdown { margin-bottom: var(--gap-4); }
+.countdown .big { margin: 0 0 var(--gap-2); }
+.track {
+  height: 4px;
+  background: var(--fog);
+  overflow: hidden;
+}
+.track .fill {
+  height: 100%;
+  background: var(--ink);
+  transform-origin: left center;
+}
+
+.window {
+  margin: 0 0 var(--gap-4);
+  padding: var(--gap-3) 0;
+  border-top: 2px solid var(--ink);
+  border-bottom: var(--rule);
+}
+.window h3 { font-size: var(--text-m); }
+.window .span { margin: 0 0 var(--gap-1); font-size: var(--text-l); font-weight: 700; }
+.window .note { margin: 0; }
+
+.answer { margin: 0 0 var(--gap-4); }
+.answer label { display: block; margin-bottom: var(--gap-2); font-weight: 700; }
+.answer-row { display: flex; gap: var(--gap-2); }
+.answer-row input { flex: 0 0 7.5ch; }
+#game .answer-row input { width: 7.5ch; text-align: center; font-weight: 700; }
+
+.your-answers {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--gap-1) var(--gap-4);
+  margin: var(--gap-4) 0 0;
+}
+.your-answers dt { color: var(--graphite); }
+.your-answers dd { margin: 0; font-weight: 700; }
+
+/* ---- the reveal ------------------------------------------------------------------------- */
+
+.results-part {
+  padding: var(--gap-5) 0;
+  border-top: var(--rule);
+}
+
+.you { padding-bottom: var(--gap-4); }
+.you .rank { margin: 0 0 var(--gap-2); display: flex; align-items: baseline; gap: var(--gap-2); }
+.you .rank span:last-child { font-size: var(--text-l); color: var(--graphite); }
+
+table.counts th[scope="row"] { font-weight: 400; }
+table.counts td, table.top td { font-family: var(--mono); }
+table.top td { white-space: nowrap; }       /* 2,900 stays one number */
+table.counts td:nth-child(3) { font-weight: 700; }
+
+.differs {
+  margin-top: var(--gap-3);
+  padding-left: var(--gap-3);
+  border-left: 3px solid var(--signal);
+}
+.differs ul { margin: 0; padding-left: 1.1rem; font-family: var(--mono); font-size: var(--text-s); }
+
+.key { white-space: nowrap; }
+.key::before {
+  content: "";
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.3em;
+}
+.key-meet::before { background: var(--signal); }
+.key-hit::before { border: 1.5px solid var(--ink); }
+
+.grid { width: 100%; margin-top: var(--gap-2); touch-action: manipulation; cursor: crosshair; }
+.grid svg { display: block; }
+.grid .g-axis, .grid .g-minute, .grid .g-lane { font: 11px var(--mono); fill: var(--graphite); }
+.grid .g-minute { font-weight: 700; fill: var(--ink); }
+.grid .g-out { fill: var(--fog); }
+.grid .g-guide { stroke: var(--rail); stroke-width: 1; }
+.grid .g-mark { fill: var(--ink); }
+.grid .g-meet { fill: var(--signal); }
+.grid .g-ring { fill: none; stroke: var(--ink); stroke-width: 1.2; }
+.grid .g-sel { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+
+.guesses-figure { margin: 0 0 var(--gap-4); }
+.guesses-figure figcaption { font-weight: 700; margin-bottom: var(--gap-2); }
+.guesses { width: 100%; }
+.guesses svg { display: block; }
+.guesses .d-dot { fill: var(--ink); }
+.guesses .d-exact { fill: var(--signal); }
+.guesses .d-axis { stroke: var(--ink); stroke-width: 1; }
+.guesses .d-label { font: 11px var(--mono); fill: var(--graphite); }
+.guesses .d-answer { font-weight: 700; fill: var(--signal); }
+.guesses .d-you { fill: var(--ink); }
+.guesses .d-you-label { font-weight: 700; fill: var(--ink); }
+
+table.top th[scope="row"] { font-weight: 400; overflow-wrap: anywhere; }
+
+@media (min-width: 900px) {          /* on a projector the charts' labels must carry */
+  .grid .g-axis, .grid .g-minute, .grid .g-lane, .guesses .d-label { font-size: 13px; }
+}
+table.top tr.is-you th, table.top tr.is-you td { font-weight: 700; background: var(--fog); }

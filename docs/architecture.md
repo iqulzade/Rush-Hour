@@ -164,6 +164,18 @@ Rules the server enforces:
 At the end: A, B, C on one timeline with every A–B meeting and C hit marked; model
 answers next to real counts; a chart of the guesses with the answer highlighted; top 10.
 
+On the phone (`static/js/game.js`): the QR link `#game&pin=…` fills in the PIN, which then
+leaves the address bar; a line of stops shows where the game is; Running counts up from
+Start; Guessing shows the countdown to the server's deadline (also in the top bar) and the
+counted seconds, which the server sends with the state (`window`: S, E, seconds) so that
+the page never applies the counting rule itself; each answer is sent once. Phones that
+joined keep their screen on from Start to Reveal (Screen Wake Lock) and are taken to the
+Game tab when the answers open and when the results come. The reveal shows the seconds
+grid (`grid.js`: a row per minute, a column per second, A–B meetings red, C hits ringed)
+and a dot plot of everybody's answers per question (`guesses.js`), both drawn from
+`/api/results` only. `/api/me` answers `{"joined": false}` to a phone without a player
+cookie (it asks on every load) and still refuses a forged cookie (401).
+
 ## Security
 
 - No inbound ports from the internet on either server; cloudflared connects outward, and

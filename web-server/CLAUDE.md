@@ -57,8 +57,10 @@ web-server/
     schedule.py    the Live tab's day of the 17 jobs, by team5_model's own functions on
                    V_NEW (/api/schedule); /api/starts adds the real starts of today
     db.py          schema and queries
-  static/          the public page: index.html (Live + Game tabs), css/, js/ (ES modules),
-                   fonts/ and vendor/ (third-party, pinned: docs/vendor.md)
+  static/          the public page: index.html (Live + Game tabs), css/, js/ (ES modules:
+                   live.js and game.js are the tabs; grid.js and guesses.js the reveal's
+                   charts; wake.js keeps a playing phone's screen on), fonts/ and vendor/
+                   (third-party, pinned: docs/vendor.md)
   admin/           the admin page, served at /admin/ only on the admin name
   tools/           run_app.py (dev run), test_game.py (full test games),
                    check_stream.py (diagnosis: reads JOBS, see rule 7),

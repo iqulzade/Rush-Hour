@@ -76,6 +76,16 @@ class WebSocket:
                 return message.decode("utf-8")
 
 
+def _port(port_file):
+    """The DevTools port Chrome wrote, or None while it has not (yet) written it. Windows refuses
+    to open a file that Chrome is still writing (PermissionError): then too, it is None."""
+    try:
+        first = port_file.read_text().split()[:1]
+    except OSError:
+        return None
+    return int(first[0]) if first and first[0].isdigit() else None
+
+
 class Session:
     """One headless Chrome with one page. send() waits for its answer; events are kept."""
 
@@ -86,10 +96,9 @@ class Session:
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         port_file = self.dir / "DevToolsActivePort"
         deadline = time.monotonic() + 30
-        while not port_file.exists() or not port_file.read_text().strip():
+        while (port := _port(port_file)) is None:
             assert time.monotonic() < deadline, "the browser did not start"
             time.sleep(0.1)
-        port = int(port_file.read_text().split()[0])
         pages = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list"))
         self.ws = WebSocket(next(p for p in pages if p["type"] == "page")["webSocketDebuggerUrl"])
         self.n, self.events = 0, []

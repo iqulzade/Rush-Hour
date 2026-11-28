@@ -5,6 +5,7 @@ streams, new connections and reconnects, are tried in every state while A, B and
 starts arrive."""
 
 import asyncio
+import re
 
 import pytest
 from conftest import US, ready, start_msg
@@ -109,6 +110,22 @@ def test_rest_routes_in_every_state(make_app, clock, state):
         assert bodies["/api/results"]["type"] == "results" and "score" in bodies["/api/me"]
     else:                                                 # Lobby, Discarded: A, B, C may be shown
         assert set(found) == {"/api/starts"}
+
+
+# What would tell how often A and B, or C with them, start in the same second: the model's
+# answers to the two questions. A page file says only what the presenters show anyway.
+MODEL_HINTS = re.compile(r"mod(ulo)?\s*12|≡\s*6|\b(5|five)\s+times\b|\b1\s*/\s*3\b|one in three|"
+                         r"\b20 of 60\b|probability", re.IGNORECASE)
+
+
+def test_the_page_files_hold_no_answer_of_the_model():
+    from app.main import ADMIN, STATIC
+    files = [f for root in (STATIC, ADMIN) for f in sorted(root.rglob("*"))
+             if f.suffix in (".html", ".js", ".css", ".svg") and "vendor" not in f.relative_to(root).parts]
+    assert len(files) >= 15
+    found = {f.name: m.group(0) for f in files if (m := MODEL_HINTS.search(f.read_text(encoding="utf-8")))}
+    assert found == {}
+    assert MODEL_HINTS.search("A and B start together 5 times a minute")         # the check is not blind
 
 
 @pytest.mark.parametrize("state", STATES)
