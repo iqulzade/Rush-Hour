@@ -6,6 +6,10 @@ project: the server must prove the model right, to the exact count.
 
 Full design: `docs/architecture.md` (read it before any structural change).
 
+Taking over in a new session or on another account? Read `docs/handoff.md` first: where the
+build stands, what comes next, and the user's rules from the chat. Update it in the commit
+that ends each step.
+
 ## Machines
 
 | Host | OS | Role | How Claude reaches it |
@@ -41,6 +45,7 @@ Full design: `docs/architecture.md` (read it before any structural change).
 ```
 CLAUDE.md                 this file
 docs/architecture.md      the design: patterns, servers, states, rules, build plan
+docs/handoff.md           where the work stands, what is next, how the user works
 web-server/               runs on 10.13.2.3 (Windows)      -> see web-server/CLAUDE.md
 cron-server/              runs on 10.13.2.4 (Linux)         -> see cron-server/CLAUDE.md
   units/                  systemd user units (game timers, job-agent)
