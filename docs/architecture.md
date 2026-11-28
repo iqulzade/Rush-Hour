@@ -254,6 +254,11 @@ cookie (it asks on every load) and still refuses a forged cookie (401).
    - The agent stopped in the middle of a game (28 Nov, game 35, a planned 120 s pause). The
      counts waited with the warning, and Reveal was refused until job-agent was back. Then Q1 was
      exact (5 == 5), and every start of those 6 minutes was stored once.
+   - The app's process ended in the middle of a game (28 Nov, game 37, 30 streaming phones). It
+     was back in 4.4 s with the same game and every player. All 60 phone streams were back
+     within 9.1 s of the app, and Q1 was exact (7 == 7).
+     - With 60 phones on one address (game 36), the 120 streams' reconnects most likely went over
+       Cloudflare's rate rule (400 per 10 s), which then blocks the address for 10 s.
 
 ## Sources
 

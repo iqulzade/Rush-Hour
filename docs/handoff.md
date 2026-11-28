@@ -190,8 +190,25 @@ Sub-steps:
       - 187 starts, each stored once;
       - A, B and C on schedule;
       - the heartbeat paused 123.1 s, with 0 duplicates.
-  - The app's restart (`--restart-wait 3`): the user ends the app's process when the admin page
-    shows Running.
+  - **The app's restart: done on 28 Nov (game 37, with 30 phones).** The command is
+    `test_game.py --games 1 --players 30 --streams --arrive 30 --restart-wait 3`, with the
+    Cloudflare options as in 6.2. The user ends the app's process (`python.exe` of LOCAL SERVICE)
+    when the admin page shows Running.
+    - **First try, game 36, with 60 phones.** The app was back in 6.8 s with the same game. Then
+      the players' check failed, and the script crashed on an answer that was not JSON.
+      - The app sent no error: cloudflared counted no 401 and no 5xx.
+      - So most likely Cloudflare's rate rule. 60 phones whose 120 streams all reconnect send
+        about 500 requests in 10 s, over the rule's 400.
+      - Fixed in the tool (fd6854d): the probe and the check now name what they got. The user
+        discarded game 36.
+    - **With 30 phones, the class's size** (the plan's 6.3 follow-up, approved), all checks
+      passed:
+      - the app was back 4.4 s after its last answer, with the same game and every player still
+        known;
+      - all 60 phone streams were cut by the crash, then 87 of their tries got 502 while the app
+        was down;
+      - all 60 came back, the last 9.1 s after the app; no 429;
+      - Q1 7 == 7, and the recount agreed.
   - Wi-Fi (`--phones 1`, with 30 API players): the user's phone in airplane mode for about 30 s
     while the game is Running, then back; it answers both questions.
 - **6.4 Class.** `docs/class.md`, then the classroom rehearsal on a day the user picks. The
