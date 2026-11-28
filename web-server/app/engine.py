@@ -430,15 +430,19 @@ class Game:
         return out
 
     def results(self):
-        """The Reveal results: counts, model, late stamps, timeline, guesses, top 10."""
+        """The Reveal results: counts, model, late stamps, timeline, guesses, and every player:
+        rank, answers, points, and `answered_s`, the seconds from Stop to their last answer
+        (None without one; it breaks ties)."""
         if self.state == "discarded":
             raise GameError(404, "no results: the game was discarded")
         if self.state != "revealed":
             raise GameError(404, "no results until Reveal")
         r = json.loads(self.row["results"])
-        top = [{k: row[k] for k in ("rank", "nickname", "answer1", "answer2", "score1", "score2", "total")}
-               for row in r.pop("leaderboard")[:10]]
-        return {"type": "results", **r, "leaderboard": top}
+        stop = r["window"]["stop_us"]
+        board = [{**{k: row[k] for k in ("rank", "nickname", "answer1", "answer2", "score1", "score2", "total")},
+                  "answered_s": None if row["finished_us"] is None else round((row["finished_us"] - stop) / US, 1)}
+                 for row in r.pop("leaderboard")]
+        return {"type": "results", **r, "leaderboard": board}
 
     def admin_status(self):
         """For the admin page. No counts before Reveal: the admin screen may be projected.

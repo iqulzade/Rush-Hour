@@ -1,7 +1,7 @@
 // What the admin page shows, worked out from /api/admin/status: the next step, the checks,
 // the warnings, the buttons. No requests here, so the browser tests can try every case.
 
-import { formatClock } from "/static/js/clock.js";
+import { answeredText, formatClock, formatHM } from "/static/js/clock.js";
 
 export const STEPS = ["lobby", "running", "guessing", "locked", "revealed"];
 const SECRET = new Set(["running", "guessing", "locked"]);          // A, B, C secret (rule 4)
@@ -39,7 +39,7 @@ export function hint(status) {
     case "locked":
       return status.can?.reveal ? "The counts are final: press Reveal." : "Waiting until the server's log holds every start up to Stop.";
     case "revealed":
-      return "Show the results on the student page's Game tab. New game starts the next one.";
+      return "Show the results on the projector (Results). New game starts the next one.";
     case "discarded":
       return "This game ended without results. New game starts the next one.";
     default:
@@ -87,11 +87,42 @@ export function warnings(status) {
   return [status.start_refused, status.late_warning, status.warning].filter(Boolean);
 }
 
-/** The counted seconds once Stop was pressed: "16:42:33 to 16:43:31, 59 s". */
+/** The counted seconds: "16:42:33 to 16:43:31, 59 s", but not before Reveal. A projected admin
+    page must not let the class read question 1 off the screen. */
 export function windowText(status) {
+  if (SECRET.has(status.state)) return "shown at Reveal";
   if (!status.window) return "after Stop";
   const [S, E] = status.window;
   return E > S ? `${formatClock(S * 1000)} to ${formatClock((E - 1) * 1000)}, ${E - S} s` : "no whole second";
+}
+
+/** The clock in the bar, and the time a button's move was done: hours and minutes only while
+    A, B and C are secret, so that the second of Start or Stop never shows on a projector. */
+export function clockText(epochMs, state) {
+  return SECRET.has(state) ? formatHM(epochMs) : formatClock(epochMs);
+}
+
+const points = new Intl.NumberFormat("en");
+
+/** The right answers above the projector's list: [question, the server's count, the model's]. */
+export function answersLine(results) {
+  const q2 = results.q2;
+  const expected = Number.isInteger(q2.expected) ? String(q2.expected) : q2.expected.toFixed(2);
+  return [["Question 1", String(results.q1.log), `model ${results.q1.model}`],
+          ["Question 2", String(q2.log), `model expects ${expected}`]];
+}
+
+/** One player's cells on the projector: #, nickname, answer 1, answer 2, points, time. */
+export function resultCells(row) {
+  return [String(row.rank), row.nickname, row.answer1 ?? "–", row.answer2 ?? "–", points.format(row.total),
+          answeredText(row.answered_s)].map(String);
+}
+
+/** Everybody in rank order, at most `per` rows to a column: columns side by side on the projector. */
+export function resultColumns(rows, per = 16) {
+  const columns = [];
+  for (let i = 0; i < rows.length; i += per) columns.push(rows.slice(i, i + per));
+  return columns;
 }
 
 /** The question before New game or Discard. */

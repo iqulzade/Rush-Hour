@@ -49,7 +49,7 @@ Don't push unless the user asks.
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
 | 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule left as it is | 63cfd07, 3c4e533 |
-| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 to 6.3 done, 6.4 next | 320ddc5, 8eb2005, fd6854d; see section 3 |
+| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 to 6.3 done; 6.4: the runbook and the changes before class done, deploy and rehearsal next | 320ddc5, 8eb2005, fd6854d; see section 3 |
 
 What runs where:
 
@@ -65,8 +65,8 @@ What runs where:
 - **Cloudflare:** cache rule `Rush Hour: never cache`; rate rule `Rush Hour flood` (400 requests
   per 10 s per IP). It does not list `/api/schedule` and `/api/starts`, by the user's decision
   (section 3); the expression with them is in `docs/setup.md`, section 4 B.2.
-- **Tests:** `python -m pytest` in `web-server/`: 2606 passed with the 6.3 fix (2604 with the
-  6.2 fix). Ten of them (`tests/test_js.py`) drive headless Chrome.
+- **Tests:** `python -m pytest` in `web-server/`: 2611 passed with the changes before class
+  (2606 with the 6.3 fix). Thirteen of them (`tests/test_js.py`) drive headless Chrome.
 
 ## 3. What comes next
 
@@ -225,8 +225,31 @@ Sub-steps:
       page in the same second.
     - Its texts quote the admin page and the phones word for word; keep them in step if those
       change.
-  - **Next:** the classroom rehearsal with real phones, following the runbook, on a day before
-    1 Dec that the user picks.
+  - **Changes before class** (the user's requests on 28 Nov). The plan is the current plan file
+    (section 8); its four questions were answered:
+    1. One Send button; one box may stay empty (it scores 0).
+    2. Every player in the results, with their time as seconds after Stop.
+    3. That list on the admin page too, for the projector, after Reveal only.
+    4. Question 1 made harder by hiding the counted seconds until Reveal. The user's first idea,
+       a random hidden cut at both ends of the window, was weighed. It would have changed the
+       counting rule three days before class, so the user chose hiding.
+  - **What was built:**
+    - `/api/results` lists everybody with `answered_s`;
+    - the phone sends both answers with one press, and lists everybody with a Time column;
+    - the admin page's board (Results, "Show the results on the projector") shows 16 to a
+      column, with the right answers in red;
+    - no counted second, and no second of Start or Stop, before Reveal. The phone's top-bar clock
+      and the admin page's clock and notes show hours and minutes during a game.
+  - **Not in the plan, done because the screenshot showed it:** the phone's own top-bar clock was
+    the easiest way to read the Start second, so it too shows hours and minutes during a game,
+    redrawn at once on each game message. The Live tab's wheel still sweeps its hand with the
+    server's second: an analog dial, hard to read to the second.
+  - **Next:**
+    - the user deploys with `deploy\web.ps1`;
+    - Claude runs `check_online.py --local`, then through Cloudflare, and one test game;
+    - a short check with the user's phone;
+    - then the classroom rehearsal with real phones, following the runbook, on a day before
+      1 Dec that the user picks.
 
 If a measurement shows a problem, show the numbers and propose; don't change the app on your
 own. Playwright would be a new dependency: ask first.
@@ -337,6 +360,12 @@ These are not in `CLAUDE.md`, and they stay in force.
 - **Scoring and timing:** points reward accuracy; speed only breaks ties. The countdown is calm.
 - **Cloudflare caches nothing, the page's files included.** On 28 Nov the user decided to keep
   it so, unless the classroom rehearsal shows slow loads (section 3, step 6.2).
+- **Answers and results** (the user, 28 Nov):
+  - one Send button for both answers; an empty box scores 0, and the press is final;
+  - the results list everybody, with their time as seconds after Stop, on the phones and on the
+    admin page's board for the projector.
+- **Until Reveal no screen shows a counted second or the second of Start or Stop** (the user, 28
+  Nov), so that question 1 is a guess. The counting rule itself stays as it is.
 
 ## 7. Working on this machine
 
@@ -386,7 +415,10 @@ These are not in `CLAUDE.md`, and they stay in force.
   `MEMORY.md`.
 - **The approved plans:**
   - step 5 (the pages): `%USERPROFILE%\.claude\plans\step-5-pages-approved.md`;
-  - step 6, the current one (5.6's is recorded in section 3):
+  - step 6, with its 6.2 and 6.3 follow-ups: `%USERPROFILE%\.claude\plans\step-6-tests-approved.md`
+    (5.6's is recorded in section 3);
+  - the current one, the changes before class (one Send button, everybody's results, the
+    counted seconds hidden):
     `%USERPROFILE%\.claude\plans\jolly-humming-quilt-of-bbeefb36-07d7-4702-8d63-6af9446008b1.md`.
 - **The earlier session's transcript:** `bbeefb36-07d7-4702-8d63-6af9446008b1.jsonl` in the same
   projects folder. It is 57 MB, and grep with context is too slow on it: search it with a short

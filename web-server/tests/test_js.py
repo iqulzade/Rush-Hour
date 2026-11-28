@@ -9,14 +9,18 @@ protocol (tests/cdp.py) with a throwaway profile. Skipped without either browser
 3. Before a reveal (Lobby, a running game, a discarded one) the wheel is shuttered and shows no
    start of A, B or C, although the server sends them in Lobby.
 4. The Game tab on a phone, through a whole game moved by the admin API: the PIN from the QR
-   link, a refused and an accepted join, the running clock, the counted seconds, both answers
-   sent once and stored, Locked at the deadline, the reveal, a new game and a discarded one.
+   link, a refused and an accepted join, the running clock, no counted second and no time of
+   Start or Stop before the reveal, both answers sent with one press and stored, Locked at the
+   deadline, the reveal with the counted seconds, a new game and a discarded one. One press
+   sends only what is filled in (an empty box scores 0), and Enter in box 1 moves on.
 5. A revealed game with four players shows what the server counted and scored: the rank, the
-   grid's meetings, everybody's answers, the top 10; without the cookie, no "you" anywhere.
-   After Stop a phone that has not joined sees the countdown, but no answer form.
+   grid's meetings, everybody's answers, everybody's rank and time; without the cookie, no "you"
+   anywhere. After Stop a phone that has not joined sees the countdown, but no answer form.
 6. The admin page runs a game: a wrong and the right token, the status every second, the QR
-   of the join link, Start and Stop, Discard and New game only after their question, the
-   stage view (the QR, the PIN, the address, the players and nothing else).
+   of the join link, Start and Stop (no seconds on the clock or in the notes while A, B and C
+   are secret, the counted seconds shown at Reveal), Discard and New game only after their
+   question, the stage view (the QR, the PIN, the address, the players and nothing else).
+   After a reveal its board shows everybody on the projector, 16 to a column.
 7. The console check is not blind: it reports a CSP violation."""
 
 import contextlib
@@ -277,7 +281,12 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         ready(game)                                                         # a fresh watermark for Start
         assert admin.post("/api/admin/start").status_code == 200
         assert until(page, view_is("running"))
+        assert re.fullmatch(r"\d\d:\d\d", text(page, "#clock")), text(page, "#clock")   # at once: no second of Start
         assert until(page, slot_text_is("since", r"^\d+:\d\d$"))
+        start_s = game.row["start_us"] // US
+        assert "Started at" not in text(page, "[data-view=running]")      # nor in the running view
+        assert baku(start_s) not in text(page, "[data-view=running]")
+        assert re.fullmatch(r"\d\d:\d\d", text(page, "#clock")), text(page, "#clock")
         time.sleep(2.2)                                                     # a counted second or two
         click(page, ".tab[href='#live']")                                   # watching the Live tab at Stop ...
         assert until(page, "!document.querySelector('#live').hidden")
@@ -287,20 +296,24 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         assert text(page, "#game-said").startswith("Stop was pressed. Answer now")              # and a screen reader hears it
         assert shown(page, "#bar-left")                                     # the time left stays in the bar
         window = game.public_state()["window"]
-        assert text(page, "[data-slot=from]") == baku(window["S"])
-        assert text(page, "[data-slot=to]") == baku(window["E"] - 1)
-        assert text(page, "[data-slot=seconds]") == str(window["seconds"])
+        guessing = text(page, "[data-view=guessing]")                      # question 1 not to be read off:
+        assert "hidden until the reveal" in guessing
+        for second in (window["S"], window["E"] - 1, start_s, game.row["stop_us"] // US):
+            assert baku(second) not in guessing, (baku(second), guessing)  # no counted second, no Start, no Stop
         assert re.fullmatch(r"0:0[0-4]", text(page, "[data-slot=left]")), text(page, "[data-slot=left]")
+        send = "form.answers button[type=submit]"
+        click(page, send)                                                   # both boxes empty
+        assert text(page, "form.answers .form-note") == "Type at least one answer."
         fill(page, "#answer-1", "5")
-        click(page, "[data-q='1'] button")
         fill(page, "#answer-2", "two")
-        click(page, "[data-q='2'] button")
+        click(page, send)
         assert "0 to 9999" in text(page, "#answer-2-note")                # refused before anything is sent
+        assert game.db.answers(game.game_id) == []
         fill(page, "#answer-2", "2")
-        click(page, "[data-q='2'] button")
+        click(page, send)                                                   # one press, both answers
         assert until(page, "['#answer-1-note', '#answer-2-note'].every((s) => document.querySelector(s).textContent.startsWith('Sent at'))")
         assert sorted((q, v) for _, q, v, _ in game.db.answers(game.game_id)) == [(1, 5), (2, 2)]
-        assert not shown(page, "[data-q='1'] button")                      # once only
+        assert not shown(page, send)                                        # once only
         assert until(page, view_is("locked"), timeout=8)
         assert text(page, "[data-slot=mine-1]") == "5" and text(page, "[data-slot=mine-2]") == "2"
 
@@ -309,7 +322,13 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         assert until(page, results_shown)
         assert text(page, "[data-slot=rank]") == "1st"
         assert "Ayla (you)" in text(page, "table.top")
+        assert re.fullmatch(r"\d+\.\d s", text(page, "table.top tbody tr td:last-child"))   # her time after Stop
         assert text(page, "[data-slot=q1-you]") == "5"
+        assert until(page, "/^\\d\\d:\\d\\d:\\d\\d$/.test(document.querySelector('#clock').textContent)")   # seconds again
+        revealed = "[data-view=revealed] "                                  # the counted seconds, now shown
+        assert text(page, revealed + "[data-slot=from]") == baku(window["S"])
+        assert text(page, revealed + "[data-slot=to]") == baku(window["E"] - 1)
+        assert text(page, revealed + "[data-slot=seconds]") == str(window["seconds"])
         assert page.evaluate("document.documentElement.scrollWidth") <= 390
         assert page.problems() == wrong_pin, page.problems()               # nothing else
 
@@ -330,6 +349,76 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         assert page.problems() == wrong_pin, page.problems()
 
 
+def test_one_press_sends_only_what_is_filled_in_and_enter_in_box_1_moves_on(day_app, settings):
+    game = day_app.state.game
+    ready(game)
+    pid, _ = game.join(game.row["pin"], "Kamal")
+    game.start()
+    time.sleep(1.1)
+    game.stop()                                       # no event loop here: no deadline timer, Guessing stays
+    with serving(day_app) as url, browser() as page:
+        page.send("Network.setCookie", name=security.COOKIE, value=security.sign(pid, settings.cookie_key),
+                  url=url, httpOnly=True)
+        assert page.open(f"{url}/#game", cdp.PHONE, view_is("guessing") + " && !!document.querySelector('form.answers').offsetParent")
+        page.evaluate("document.querySelector('#answer-1').focus()")
+        page.evaluate("document.querySelector('#answer-1').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))")
+        assert page.evaluate("document.activeElement.id") == "answer-2"   # Enter goes on, it does not send
+        assert game.db.answers(game.game_id) == []
+        fill(page, "#answer-1", "4")
+        click(page, "form.answers button[type=submit]")                    # box 2 left empty
+        assert until(page, "document.querySelector('#answer-1-note').textContent.startsWith('Sent at')")
+        assert text(page, "#answer-2-note") == "No answer: 0 points."
+        assert page.evaluate("document.querySelector('#answer-2').disabled")
+        assert not shown(page, "form.answers button[type=submit]")         # final
+        assert [(q, v) for _, q, v, _ in game.db.answers(game.game_id)] == [(1, 4)]
+        assert not page.problems(), page.problems()
+
+        page.open("about:blank", cdp.PHONE)                                 # opened again: still final
+        assert page.open(f"{url}/#game", cdp.PHONE, view_is("guessing") + " && !!document.querySelector('form.answers').offsetParent")
+        assert until(page, "document.querySelector('#answer-1').readOnly && document.querySelector('#answer-1').value === '4'")
+        assert text(page, "#answer-2-note") == "No answer: 0 points."
+        assert not shown(page, "form.answers button[type=submit]")
+        assert not page.problems(), page.problems()
+
+
+def test_an_answer_that_did_not_get_through_goes_with_the_next_press(day_app, settings):
+    game = day_app.state.game
+    ready(game)
+    pid, _ = game.join(game.row["pin"], "Leyla")
+    game.start()
+    time.sleep(1.1)
+    game.stop()
+    with serving(day_app) as url, browser() as page:
+        page.send("Network.setCookie", name=security.COOKIE, value=security.sign(pid, settings.cookie_key),
+                  url=url, httpOnly=True)
+        assert page.open(f"{url}/#game", cdp.PHONE, view_is("guessing") + " && !!document.querySelector('form.answers').offsetParent")
+        page.evaluate("""(() => {                       // the network loses question 2's request once
+          const real = window.fetch;
+          let lost = false;
+          window.fetch = (url, options) => {
+            if (!lost && String(url).endsWith('/api/answer') && String(options?.body).includes('"question":2')) {
+              lost = true;
+              return Promise.reject(new TypeError('Failed to fetch'));
+            }
+            return real(url, options);
+          };
+        })()""")
+        fill(page, "#answer-1", "5")
+        fill(page, "#answer-2", "7")
+        send = "form.answers button[type=submit]"
+        click(page, send)
+        assert until(page, "document.querySelector('#answer-1-note').textContent.startsWith('Sent at')")
+        assert until(page, "document.querySelector('#answer-2-note').textContent.includes('No connection')")
+        assert text(page, "form.answers .form-note") == "Not everything was sent: press again."
+        assert shown(page, send) and not page.evaluate(f"document.querySelector({send!r}).disabled")
+        assert [(q, v) for _, q, v, _ in game.db.answers(game.game_id)] == [(1, 5)]
+        click(page, send)                                                   # only what is left goes
+        assert until(page, "document.querySelector('#answer-2-note').textContent.startsWith('Sent at')")
+        assert not shown(page, send)                                        # now final
+        assert sorted((q, v) for _, q, v, _ in game.db.answers(game.game_id)) == [(1, 5), (2, 7)]
+        assert not page.problems(), page.problems()
+
+
 def test_the_reveal_shows_what_the_server_counted_and_scored(day_app, settings):
     ids = play_in_the_past(day_app, {"Ayla": (6, 2), "Kamal": (5, 1), "Leyla": (12, None), "Nigar": (None, None)})
     results = day_app.state.game.results()
@@ -348,6 +437,10 @@ def test_the_reveal_shows_what_the_server_counted_and_scored(day_app, settings):
         assert page.evaluate("document.querySelectorAll('#guesses-2 .d-dot').length") == 2
         assert page.evaluate("document.querySelectorAll('table.top tbody tr').length") == 4
         assert "Ayla (you)" in text(page, "table.top")
+        times = page.evaluate("[...document.querySelectorAll('table.top tbody tr td:last-child')].map((c) => c.textContent)")
+        assert times == ["–" if r["answered_s"] is None else f"{r['answered_s']:.1f} s" for r in results["leaderboard"]]
+        assert "–" in times and any(t.endswith(" s") for t in times)       # Nigar never answered
+        assert text(page, "[data-view=revealed] [data-slot=from]") == baku(results["window"]["S"])
         assert page.evaluate("document.querySelectorAll('#guesses-1 .d-you-label').length") == 1
         assert page.evaluate("document.documentElement.scrollWidth") <= 390
         assert not page.problems(), page.problems()
@@ -400,16 +493,21 @@ def test_the_admin_page_runs_a_game_and_shows_the_join_screen(settings):
         assert page.evaluate("document.querySelector('[data-f=link]').href") == f"{url}/#game&pin={pin}"
         assert page.evaluate("document.querySelector('[data-act=start]').classList.contains('primary')")
 
+        assert until(page, "/^\\d\\d:\\d\\d:\\d\\d$/.test(document.querySelector('#clock').textContent)")
         ready(game)
         click(page, "[data-act=start]")
         assert until(page, state_is("Running"))
         assert page.evaluate("document.querySelector('[data-act=start]').disabled")
+        # Projected, the page must not show the second of Start or Stop: no seconds while secret.
+        assert until(page, "/^\\d\\d:\\d\\d$/.test(document.querySelector('#clock').textContent)")
+        assert re.fullmatch(r"Start: done at \d\d:\d\d\.", text(page, "[data-f=action]")), text(page, "[data-f=action]")
         time.sleep(2.2)                                                     # at least one whole counted second
         click(page, "[data-act=stop]")
         assert until(page, state_is("Guessing"))
         assert until(page, "/ left$/.test(document.querySelector('[data-f=deadline]').textContent)")
-        window = game.public_state()["window"]
-        assert text(page, "[data-f=window]").endswith(f"{window['seconds']} s")
+        assert text(page, "[data-f=window]") == "shown at Reveal"
+        assert re.fullmatch(r"Stop: done at \d\d:\d\d\.", text(page, "[data-f=action]")), text(page, "[data-f=action]")
+        assert page.evaluate("document.querySelector('[data-f=show-results]').disabled")
 
         click(page, "[data-act=discard]")                                   # asks first ...
         assert until(page, "document.querySelector('#confirm').open")
@@ -422,6 +520,7 @@ def test_the_admin_page_runs_a_game_and_shows_the_join_screen(settings):
         click(page, "[data-f=confirm-yes]")
         assert until(page, state_is("Discarded"))
         assert game.state == "discarded"
+        assert until(page, "/^\\d\\d:\\d\\d:\\d\\d$/.test(document.querySelector('#clock').textContent)")   # seconds again
         click(page, "[data-act=new-game]")
         assert until(page, "document.querySelector('#confirm').open")
         click(page, "[data-f=confirm-yes]")
@@ -439,6 +538,34 @@ def test_the_admin_page_runs_a_game_and_shows_the_join_screen(settings):
         assert until(page, "document.querySelector('#stage').hidden")
         assert page.evaluate("document.activeElement.dataset.f") == "show-stage"     # focus back on its button
         assert page.problems() == refused, page.problems()
+
+
+def test_after_reveal_the_admin_page_shows_everybody_on_the_projector(day_app):
+    play_in_the_past(day_app, {f"P{i:02d}": (5 + i % 3, None if i % 4 == 3 else 2) for i in range(18)})
+    results = day_app.state.game.results()
+    state_is = lambda name: f"document.querySelector('[data-f=state]').textContent === {name!r}"  # noqa: E731
+    with serving(day_app) as url, browser() as page:
+        assert page.open(f"{url}/admin/", cdp.PROJECTOR, "!document.querySelector('#signin').hidden")
+        fill(page, "#token", TOKEN)
+        click(page, "#signin button[type=submit]")
+        assert until(page, state_is("Revealed"))
+        assert until(page, "!document.querySelector('[data-f=show-results]').disabled")
+        click(page, "[data-f=show-results]", gesture=True)
+        assert until(page, "!document.querySelector('#board').hidden")
+        assert page.evaluate("document.querySelectorAll('#board table').length") == 2      # 16 to a column
+        assert page.evaluate("document.querySelectorAll('#board tbody tr').length") == 18   # everybody
+        first = page.evaluate("[...document.querySelector('#board tbody tr').children].map((c) => c.textContent)")
+        row = results["leaderboard"][0]
+        want = [str(row["rank"]), row["nickname"], str(row["answer1"]), "–" if row["answer2"] is None else str(row["answer2"]),
+                f"{row['total']:,}", f"{row['answered_s']:.1f} s"]
+        assert first == want, (first, want)
+        q1 = results["q1"]
+        assert f"Question 1: {q1['log']} (model {q1['model']})" in text(page, "[data-f=board-answers]")
+        assert page.evaluate("getComputedStyle(document.querySelector('#board .right')).color") == "rgb(192, 0, 0)"   # signal red
+        page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))")
+        assert until(page, "document.querySelector('#board').hidden")
+        assert page.evaluate("document.activeElement.dataset.f") == "show-results"   # focus back on its button
+        assert not page.problems(), page.problems()
 
 
 def test_the_console_check_sees_a_csp_violation():

@@ -489,6 +489,14 @@ async def watch_restart(public, players, start, minutes, rep):
     return answered, back
 
 
+def best_first(board):
+    """The results' list in order: points down, and with the same points the earlier time after
+    Stop first (`answered_s`; no answer last)."""
+    def key(row):
+        return -row["total"], math.inf if row["answered_s"] is None else row["answered_s"]
+    return all(key(a) <= key(b) for a, b in zip(board, board[1:]))
+
+
 def score(answer, actual, top):
     return 0 if answer is None else max(0, top - top // 10 * abs(answer - actual))
 
@@ -675,10 +683,10 @@ async def play(args, token, number, rep):
         got = me.get("score", {})
         if (got.get("score1"), got.get("score2"), got.get("total")) != (s1, s2, s1 + s2):
             bad.append(p.nickname)
-    totals = [row["total"] for row in results["leaderboard"]]
-    rep.check(not bad and totals == sorted(totals, reverse=True),
-              f"all {len(players)} scores follow the formula; the top {len(totals)} are in order"
-              + (f": wrong for {bad}" if bad else ""))
+    board = results["leaderboard"]
+    rep.check(not bad and len(board) == status["players"] and best_first(board),
+              f"all {len(players)} scores follow the formula; all {len(board)} of {status['players']} players "
+              f"are listed, best first" + (f": wrong for {bad}" if bad else ""))
     ages = status["ingest"].get("event_age_ms")
     if ages:
         rep.info(f"event age (journal stamp to the app), last {ages['of_last']} starts: median "

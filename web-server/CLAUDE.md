@@ -95,6 +95,15 @@ a game without results, e.g. when job-agent is down after Stop and Reveal cannot
 - One answer per question per player: DB unique constraint. Integers 0–9999.
 - Score after Locked: Q1 max 1000, Q2 max 2000, minus 10% of the question's max per
   unit off. Ties: the player whose last answer reached the server first.
+- The phone sends both answers with one press of "Send answers" (one `/api/answer` per filled
+  box, at once). An empty box scores 0, and the press is final, so a player's time is the press.
+  `/api/results` lists every player with `answered_s`, the seconds from Stop to their last
+  answer; the phones and the admin page's board (for the projector) show it.
+- Until Reveal no screen shows a counted second or the second of Start or Stop, so question 1
+  can't be read off and worked out (the user's decision, 28 Nov). The phones show no window and
+  no "Started at"; the phones' top-bar clock and the admin page's clock and notes show hours and
+  minutes only; the admin page's "Counted" waits for Reveal. The public state still carries
+  `start_us`, `stop_us` and `window`, because the timers need them.
 - Window [S, E): S = the second Start was pressed in + 1, E = the second of Stop.
   Q2 counts C starts stamped in a second of [S, E) that also holds an A or B start.
 - At Reveal the results always carry the late stamps (A or B starts stamped outside

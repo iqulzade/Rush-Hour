@@ -1,9 +1,10 @@
-// The Game tab: joining, one view per state of the game, the countdown with the two answers,
-// and the reveal (your result, the counts, every counted second, everybody's answers, the top
-// 10). The server is the only authority (rule 5): this phone sends a join and two whole
-// numbers; the state, the deadline, the counts and the scores all come from the server.
+// The Game tab: joining, one view per state of the game, the countdown with the two answers
+// (one Send for both), and the reveal (your result, the counts, the counted seconds, everybody's
+// answers, everybody's rank and time). The server is the only authority (rule 5): this phone
+// sends a join and two whole numbers; the state, the deadline, the counts and the scores all
+// come from the server.
 
-import { formatClock, formatCountdown } from "./clock.js";
+import { answeredText, formatClock, formatCountdown } from "./clock.js";
 import { GuessPlot, binGuesses, summary } from "./guesses.js";
 import { SecondsGrid, describeList, gridData, listOf } from "./grid.js";
 import { ApiError } from "./net.js";
@@ -53,6 +54,26 @@ export function parseAnswer(text) {
   const t = String(text ?? "").trim();
   return /^\d{1,4}$/.test(t) ? Number(t) : null;
 }
+
+/** What one press sends: {send: [[question, value]], errors: {question: text}, form: text or null}.
+    `texts` are the boxes' contents, `sent` the questions this phone has sent already. An empty box
+    is left out (it scores 0), but a press needs at least one answer. */
+export function readAnswers(texts, sent = {}) {
+  const send = [];
+  const errors = {};
+  for (const q of ["1", "2"]) {
+    if (sent[q]) continue;
+    const text = String(texts[q] ?? "").trim();
+    if (!text) continue;
+    const value = parseAnswer(text);
+    if (value === null) errors[q] = "Type a whole number from 0 to 9999.";
+    else send.push([Number(q), value]);
+  }
+  const nothing = !send.length && !Object.keys(errors).length && !Object.keys(sent).length;
+  return { send, errors, form: nothing ? "Type at least one answer." : null };
+}
+
+export { answeredText };                         // shared with the admin page's projector list
 
 /** A time of day with milliseconds, e.g. "15:52:07.412". */
 export function formatClockMs(ms) {
@@ -112,18 +133,24 @@ export class GameTab {
     this.view = null;
     this.epoch = 0;                            // counts state changes; an old request's answer is dropped
     this.closed = false;                       // the deadline has passed for this game's answers
+    this.finalized = false;                    // the press was made: the answers are final
+    this.sending = false;
     this.grid = new SecondsGrid(this.root.querySelector("#grid"), this.root.querySelector("#grid-readout"));
     this.plots = { 1: new GuessPlot(this.root.querySelector("#guesses-1")), 2: new GuessPlot(this.root.querySelector("#guesses-2")) };
     this.views.join.addEventListener("submit", (event) => {
       event.preventDefault();
       this.join();
     });
-    for (const form of this.root.querySelectorAll("form.answer")) {
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        this.answer(form);
-      });
-    }
+    this.answers = this.root.querySelector("form.answers");
+    this.answers.addEventListener("submit", (event) => {
+      event.preventDefault();
+      this.sendAnswers();
+    });
+    this.root.querySelector("#answer-1").addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;       // Enter in box 1 goes on to box 2, so that it
+      event.preventDefault();                  // cannot send while box 2 is still empty
+      this.root.querySelector("#answer-2").focus();
+    });
   }
 
   /** true or false once the server has said whether this phone is in the current game; else null. */
@@ -213,7 +240,7 @@ export class GameTab {
     this.awake.set(joined === true && AWAKE.has(state));
     if (this.view && this.view !== "loading" && view !== this.view) this.said.textContent = said(view, joined);
     this.view = view;
-    const fill = { join: this.fillJoin, lobby: this.fillLobby, running: this.fillRunning, guessing: this.fillGuessing,
+    const fill = { join: this.fillJoin, lobby: this.fillLobby, guessing: this.fillGuessing,
                    locked: this.fillLocked, revealed: this.fillRevealed }[view];
     fill?.call(this, this.views[view]);
     this.second(this.clock.now());
@@ -253,30 +280,22 @@ export class GameTab {
     this.setPlayers(this.state.players);
   }
 
-  fillRunning(node) {
-    const started = this.slot("started", node);
-    started.textContent = formatClock(this.state.start_us / 1000);
-    started.dateTime = new Date(this.state.start_us / 1000).toISOString();
+  /** A <time> slot: its text, and the moment for machines. */
+  putTime(node, name, ms, text) {
+    const t = this.slot(name, node);
+    t.textContent = text;
+    t.dateTime = new Date(ms).toISOString();
   }
 
-  fillGuessing(node) {
-    const { window: win, start_us: start, stop_us: stop } = this.state;
-    const put = (name, ms, text) => {
-      const t = this.slot(name, node);
-      t.textContent = text;
-      t.dateTime = new Date(ms).toISOString();
-    };
-    if (win) {
-      put("from", win.S * 1000, formatClock(win.S * 1000));
-      put("to", (win.E - 1) * 1000, formatClock((win.E - 1) * 1000));
-      this.slot("seconds", node).textContent = String(win.seconds);
+  /** The counted seconds and the exact Start and Stop stay off the screen until the reveal, so
+      question 1 cannot simply be read off and worked out (the "Running for" timer stays). */
+  fillGuessing() {
+    const given = this.me?.answers || {};
+    for (const q of ["1", "2"]) {
+      const box = this.box(q);
+      if (given[q] !== undefined && !box.dataset.sent) this.markSent(box, given[q], null);
     }
-    put("start-at", start / 1000, formatClockMs(start / 1000));
-    put("stop-at", stop / 1000, formatClockMs(stop / 1000));
-    for (const form of node.querySelectorAll("form.answer")) {
-      const given = this.me?.answers?.[form.dataset.q];
-      if (given !== undefined && !form.dataset.sent) this.markSent(form, given, null);
-    }
+    if (Object.keys(given).length && !this.finalized && !this.sending) this.finalize();   // sent before a reload
   }
 
   fillLocked(node) {
@@ -310,6 +329,13 @@ export class GameTab {
       "q2-log": String(r.q2.log), "q2-you": yours("2"), "q2-points": score ? points.format(score.score2) : "",
     };
     for (const [name, text] of Object.entries(cells)) this.slot(name, node).textContent = text;
+
+    const win = r.window;                      // the counted seconds: first shown here, at the reveal
+    this.putTime(node, "from", win.S * 1000, formatClock(win.S * 1000));
+    this.putTime(node, "to", (win.E - 1) * 1000, formatClock((win.E - 1) * 1000));
+    this.slot("seconds", node).textContent = String(win.seconds);
+    this.putTime(node, "start-at", win.start_us / 1000, formatClockMs(win.start_us / 1000));
+    this.putTime(node, "stop-at", win.stop_us / 1000, formatClockMs(win.stop_us / 1000));
 
     const differs = this.slot("differs", node);
     differs.hidden = !r.q1.differs;
@@ -345,7 +371,7 @@ export class GameTab {
         tr.setAttribute("aria-current", "true");
       }
       const values = [String(row.rank), mine ? `${row.nickname} (you)` : row.nickname,
-                      row.answer1 ?? "–", row.answer2 ?? "–", points.format(row.total)];
+                      row.answer1 ?? "–", row.answer2 ?? "–", points.format(row.total), answeredText(row.answered_s)];
       values.forEach((text, i) => {
         const td = document.createElement(i === 1 ? "th" : "td");
         if (i === 1) td.scope = "row";
@@ -355,9 +381,6 @@ export class GameTab {
       });
       return tr;
     }));
-    const below = this.slot("below-top", node);
-    below.hidden = !(score && score.rank > 10);
-    if (score) below.textContent = `You: ${ordinal(score.rank)} of ${this.state.players}, ${points.format(score.total)} points.`;
   }
 
   // ---- joining ------------------------------------------------------------------------
@@ -422,87 +445,131 @@ export class GameTab {
 
   // ---- answering ----------------------------------------------------------------------
 
+  /** The box of question q ("1" or "2"): its label, input and note line. */
+  box(q) {
+    return this.answers.querySelector(`.answer[data-q="${q}"]`);
+  }
+
   /** The line under an answer: text, or a list of text and nodes. */
-  note(form, content, error = false) {
-    const note = form.querySelector(".field-note");
+  note(box, content, error = false) {
+    const note = box.querySelector(".field-note");
     note.replaceChildren(...[].concat(content));
     note.classList.toggle("is-error", error);
-    const input = form.querySelector("input");
+    const input = box.querySelector("input");
     if (error) input.setAttribute("aria-invalid", "true");
     else input.removeAttribute("aria-invalid");
   }
 
-  async answer(form) {
-    if (form.dataset.sent || form.dataset.sending || this.closed) return;
-    const q = Number(form.dataset.q);
-    const input = form.querySelector("input");
-    const button = form.querySelector("button");
-    const value = parseAnswer(input.value);
-    if (value === null) {
-      this.note(form, "Type a whole number from 0 to 9999.", true);
-      input.focus();
-      return;
-    }
-    form.dataset.sending = "1";
+  /** The line under the button. */
+  formNote(text, error = false) {
+    const note = this.answers.querySelector(".form-note");
+    note.textContent = text;
+    note.classList.toggle("is-error", error);
+  }
+
+  /** One press sends every filled box at once (an empty one scores 0); then the answers are final. */
+  async sendAnswers() {
+    if (this.sending || this.finalized || this.closed) return;
+    const sent = Object.fromEntries(["1", "2"].filter((q) => this.box(q).dataset.sent).map((q) => [q, true]));
+    const texts = Object.fromEntries(["1", "2"].map((q) => [q, this.box(q).querySelector("input").value]));
+    const { send, errors, form } = readAnswers(texts, sent);
+    for (const q of ["1", "2"]) if (!sent[q]) this.note(this.box(q), errors[q] || "", Boolean(errors[q]));
+    this.formNote(form || "", Boolean(form));
+    const invalid = ["1", "2"].find((q) => errors[q]) || (form ? "1" : null);
+    if (invalid) return this.box(invalid).querySelector("input").focus();
+    if (!send.length) return this.finalize();           // the rest went before; an empty box stays empty
+    const button = this.answers.querySelector("button");
+    this.sending = true;
     button.disabled = true;
-    this.note(form, "Sending…");
-    try {
-      const sent = await this.api.post("/api/answer", { question: q, value });
-      this.markSent(form, sent.value, sent.received_us);
-      if (this.me) this.me = { ...this.me, answers: { ...this.me.answers, [q]: sent.value } };
-    } catch (err) {
-      const problem = answerProblem(err);
-      if (problem === "already") {             // sent before, from this phone: show what counts
-        const me = await this.fetchMe().catch(() => null);
-        if (me) this.me = me;
-        const given = me?.answers?.[q];
-        if (given !== undefined) this.markSent(form, given, null);
-        else this.note(form, "This question is already answered.", true);
-      } else {
-        this.note(form, problem, true);
-        button.disabled = this.closed;
-      }
-    } finally {
-      delete form.dataset.sending;
+    for (const [q] of send) this.note(this.box(String(q)), "Sending…");
+    const taken = await Promise.all(send.map(([q, value]) => this.sendOne(String(q), value)));
+    this.sending = false;
+    if (taken.every(Boolean)) this.finalize();
+    else {
+      button.disabled = this.closed;                     // after the deadline its box says "Time is up"
+      this.formNote(this.closed ? "" : "Not everything was sent: press again.", !this.closed);
     }
   }
 
-  markSent(form, value, receivedUs) {
-    form.dataset.sent = "1";
-    const input = form.querySelector("input");
+  /** One answer; true once the server holds it (sent now, or from this phone before). */
+  async sendOne(q, value) {
+    const box = this.box(q);
+    try {
+      const sent = await this.api.post("/api/answer", { question: Number(q), value });
+      this.markSent(box, sent.value, sent.received_us);
+      if (this.me) this.me = { ...this.me, answers: { ...this.me.answers, [q]: sent.value } };
+      return true;
+    } catch (err) {
+      const problem = answerProblem(err);
+      if (problem !== "already") {
+        this.note(box, problem, true);
+        return false;
+      }
+      const me = await this.fetchMe().catch(() => null);  // sent before, from this phone: show what counts
+      if (me) this.me = me;
+      const given = me?.answers?.[q];
+      if (given !== undefined) this.markSent(box, given, null);
+      else this.note(box, "This question is already answered.", true);
+      return true;
+    }
+  }
+
+  markSent(box, value, receivedUs) {
+    box.dataset.sent = "1";
+    const input = box.querySelector("input");
     input.value = String(value);
     input.readOnly = true;
-    form.querySelector("button").hidden = true;
-    if (!receivedUs) return this.note(form, "Sent. This answer is final.");
+    if (!receivedUs) return this.note(box, "Sent. This answer is final.");
     const at = document.createElement("time");
     at.textContent = formatClockMs(receivedUs / 1000);
     at.dateTime = new Date(receivedUs / 1000).toISOString();
-    this.note(form, ["Sent at ", at, ". This answer is final."]);
+    this.note(box, ["Sent at ", at, ". This answer is final."]);
+  }
+
+  /** After the press: the answers are final, and an empty box stays without one. */
+  finalize() {
+    this.finalized = true;
+    this.answers.querySelector("button").hidden = true;
+    this.formNote("");
+    for (const q of ["1", "2"]) {
+      const box = this.box(q);
+      if (box.dataset.sent) continue;
+      const input = box.querySelector("input");
+      input.value = "";
+      input.disabled = true;
+      this.note(box, "No answer: 0 points.");
+    }
   }
 
   resetAnswers() {
-    for (const form of this.root.querySelectorAll("form.answer")) {
-      delete form.dataset.sent;
-      const input = form.querySelector("input");
+    this.finalized = false;
+    for (const q of ["1", "2"]) {
+      const box = this.box(q);
+      delete box.dataset.sent;
+      const input = box.querySelector("input");
       input.value = "";
       input.readOnly = false;
       input.disabled = false;
-      const button = form.querySelector("button");
-      button.hidden = false;
-      button.disabled = false;
-      this.note(form, "");
+      this.note(box, "");
     }
+    const button = this.answers.querySelector("button");
+    button.hidden = false;
+    button.disabled = false;
+    this.formNote("");
   }
 
   /** The deadline passed: what was not sent can no longer be. */
   closeAnswers() {
     this.closed = true;
-    for (const form of this.root.querySelectorAll("form.answer")) {
-      if (form.dataset.sent) continue;
-      form.querySelector("input").disabled = true;
-      form.querySelector("button").disabled = true;
-      this.note(form, "Time is up: answers are closed.");
+    this.answers.querySelector("button").disabled = true;
+    if (this.finalized) return;
+    for (const q of ["1", "2"]) {
+      const box = this.box(q);
+      if (box.dataset.sent) continue;
+      box.querySelector("input").disabled = true;
+      this.note(box, "Time is up: answers are closed.");
     }
+    this.formNote("");
   }
 
   // ---- every second, every frame --------------------------------------------------------

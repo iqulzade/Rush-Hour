@@ -137,8 +137,7 @@
       <p>Their starts are hidden until the reveal.</p>
       <p class="clock-line"><span class="label">Running for</span>
         <span class="big num" data-slot="since">0:00</span></p>
-      <p class="note">Started at <time data-slot="started"></time>. When the presenters press Stop,
-        the countdown starts and you answer:</p>
+      <p class="note">When the presenters press Stop, the countdown starts and you answer:</p>
       <ol class="questions">
         <li>How many times did A and B start in the same second?</li>
         <li>How many times did C start in the same second as A or B?</li>
@@ -152,35 +151,27 @@
         <div class="track" aria-hidden="true"><div class="fill" data-slot="fill"></div></div>
       </div>
       <p class="say if-not-joined">The game has stopped and joining is closed. The results come at the reveal.</p>
-      <section class="window" aria-labelledby="window-title">
-        <h3 id="window-title">The counted seconds</h3>
-        <p class="span num"><time data-slot="from"></time> to <time data-slot="to"></time></p>
-        <p class="note"><span class="num" data-slot="seconds"></span> seconds: from the first full second
-          after Start (<time data-slot="start-at"></time>) up to the second in which Stop was pressed
-          (<time data-slot="stop-at"></time>), without it.</p>
-      </section>
-      <form class="answer if-joined" data-q="1" novalidate>
-        <label for="answer-1"><span class="qn num">1</span>
-          How many times did A and B start in the same second?</label>
-        <div class="answer-row">
+      <p class="note">Which seconds counted stays hidden until the reveal.</p>
+      <form class="answers if-joined" novalidate>
+        <div class="answer" data-q="1">
+          <label for="answer-1"><span class="qn num">1</span>
+            How many times did A and B start in the same second?</label>
           <input id="answer-1" class="num" inputmode="numeric" autocomplete="off" maxlength="4"
-                 enterkeyhint="send" aria-describedby="answer-1-note">
-          <button type="submit" class="primary">Send</button>
+                 enterkeyhint="next" aria-describedby="answer-1-note">
+          <p id="answer-1-note" class="field-note" aria-live="polite"></p>
         </div>
-        <p id="answer-1-note" class="field-note" aria-live="polite"></p>
-      </form>
-      <form class="answer if-joined" data-q="2" novalidate>
-        <label for="answer-2"><span class="qn num">2</span>
-          How many times did C start in the same second as A or B?</label>
-        <div class="answer-row">
+        <div class="answer" data-q="2">
+          <label for="answer-2"><span class="qn num">2</span>
+            How many times did C start in the same second as A or B?</label>
           <input id="answer-2" class="num" inputmode="numeric" autocomplete="off" maxlength="4"
                  enterkeyhint="send" aria-describedby="answer-2-note">
-          <button type="submit" class="primary">Send</button>
+          <p id="answer-2-note" class="field-note" aria-live="polite"></p>
         </div>
-        <p id="answer-2-note" class="field-note" aria-live="polite"></p>
+        <button type="submit" class="primary">Send answers</button>
+        <p class="field-note form-note" aria-live="polite"></p>
       </form>
-      <p class="note if-joined">Each answer can be sent once. Question 1 is worth up to 1000 points
-        and question 2 up to 2000; each unit off costs a tenth of them.</p>
+      <p class="note if-joined">You can send once; an empty answer scores 0. Question 1 is worth up
+        to 1000 points and question 2 up to 2000; each unit off costs a tenth of them.</p>
     </div>
 
     <div data-view="locked" hidden>
@@ -229,6 +220,12 @@
 
         <section class="results-part" aria-labelledby="grid-title">
           <h3 id="grid-title">Every counted second</h3>
+          <div class="window">
+            <p class="span num"><time data-slot="from"></time> to <time data-slot="to"></time></p>
+            <p class="note"><span class="num" data-slot="seconds"></span> seconds: from the first full second
+              after Start (<time data-slot="start-at"></time>) up to the second in which Stop was pressed
+              (<time data-slot="stop-at"></time>), without it.</p>
+          </div>
           <p class="lede">One row per minute, one column per second. <span class="key key-meet">Red</span>:
             A and B started in the same second. <span class="key key-hit">Ringed</span>: C started in a
             second with A or B. Gray: not counted.</p>
@@ -256,15 +253,16 @@
         </section>
 
         <section class="results-part" aria-labelledby="top-title">
-          <h3 id="top-title">Top 10</h3>
+          <h3 id="top-title">Everybody</h3>
           <div class="table-scroll">
             <table class="top">
               <thead><tr><th scope="col">#</th><th scope="col">Nickname</th><th scope="col">1</th>
-                <th scope="col">2</th><th scope="col">Points</th></tr></thead>
+                <th scope="col">2</th><th scope="col">Points</th><th scope="col">Time</th></tr></thead>
               <tbody data-slot="top"></tbody>
             </table>
           </div>
-          <p data-slot="below-top" hidden></p>
+          <p class="note">Time: seconds from Stop until the answers arrived. With the same points, the
+            earlier one ranks first.</p>
         </section>
       </div>
     </div>

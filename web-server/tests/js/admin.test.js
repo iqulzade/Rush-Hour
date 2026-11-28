@@ -1,4 +1,5 @@
-import { ACTIONS, askText, checks, groupPin, hint, nextAction, qrViewBox, warnings, windowText } from "/admin/admin-view.js";
+import { ACTIONS, answersLine, askText, checks, clockText, groupPin, hint, nextAction, qrViewBox, resultCells,
+         resultColumns, warnings, windowText } from "/admin/admin-view.js";
 import { eq, ok } from "./assert.js";
 
 const M0 = 1_795_809_600 + 15 * 3600 + 52 * 60;  // Sat 28 Nov 2026 15:52:00 Baku, in seconds
@@ -68,8 +69,31 @@ export const tests = [
     eq(warnings(status({ start_refused: "A", late_warning: "B", warning: "C" })), ["A", "B", "C"]);
     eq(warnings(status()), []);
     eq(windowText(status()), "after Stop");
-    eq(windowText(status({ window: [M0 + 8, M0 + 68] })), "15:52:08 to 15:53:07, 60 s");
-    eq(windowText(status({ window: [M0 + 8, M0 + 8] })), "no whole second");
+    eq(windowText(status({ state: "revealed", window: [M0 + 8, M0 + 68] })), "15:52:08 to 15:53:07, 60 s");
+    eq(windowText(status({ state: "revealed", window: [M0 + 8, M0 + 8] })), "no whole second");
+    eq(windowText(status({ state: "discarded", window: [M0 + 8, M0 + 68] })), "15:52:08 to 15:53:07, 60 s");
+  }],
+
+  ["before Reveal a projected admin page shows neither the counted seconds nor a second of the clock", () => {
+    for (const state of ["running", "guessing", "locked"]) {
+      eq(windowText(status({ state, window: [M0 + 8, M0 + 68] })), "shown at Reveal", state);
+      eq(clockText((M0 + 7) * 1000 + 412, state), "15:52", state);
+    }
+    for (const state of ["lobby", "revealed", "discarded", undefined]) eq(clockText((M0 + 7) * 1000, state), "15:52:07");
+  }],
+
+  ["the board after Reveal: the right answers, then everybody, 16 to a column", () => {
+    eq(answersLine({ q1: { log: 5, model: 5 }, q2: { log: 3, expected: 20 / 9 } }),
+       [["Question 1", "5", "model 5"], ["Question 2", "3", "model expects 2.22"]]);
+    eq(answersLine({ q1: { log: 4, model: 5 }, q2: { log: 2, expected: 2 } })[1][2], "model expects 2");
+    eq(resultCells({ rank: 3, nickname: "Ayla", answer1: 5, answer2: null, total: 2900, answered_s: 12.4 }),
+       ["3", "Ayla", "5", "–", "2,900", "12.4 s"]);
+    eq(resultCells({ rank: 31, nickname: "Kamal", answer1: null, answer2: null, total: 0, answered_s: null }),
+       ["31", "Kamal", "–", "–", "0", "–"]);
+    const rows = Array.from({ length: 33 }, (_, i) => ({ rank: i + 1 }));
+    eq(resultColumns(rows).map((c) => c.length), [16, 16, 1]);
+    eq(resultColumns(rows)[1][0].rank, 17, "in rank order, column after column");
+    eq(resultColumns([]), []);
   }],
 
   ["the questions before New game and Discard name the game", () => {

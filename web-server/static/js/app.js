@@ -1,7 +1,7 @@
 // The page shell: tabs, the server clock in the top bar, the streams' status, and the tabs'
 // loops. The Live tab follows /stream/live, the Game tab /stream/game.
 
-import { ServerClock, formatClock } from "./clock.js";
+import { ServerClock, formatClock, formatHM } from "./clock.js";
 import { GameTab } from "./game.js";
 import { LiveTab } from "./live.js";
 import { LiveStream, makeApi } from "./net.js";
@@ -13,6 +13,7 @@ const $ = (selector) => document.querySelector(selector);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const STATUS_TEXT = { connecting: "Connecting", live: "Live", reconnecting: "Reconnecting", lost: "Connection lost, retrying" };
+const SECRET = new Set(["running", "guessing", "locked"]);    // no second of Start or Stop on the clock
 const WORST = ["lost", "reconnecting", "connecting", "live"];
 
 // ---- tabs -----------------------------------------------------------------------------
@@ -69,9 +70,12 @@ const live = new LiveStream("/stream/live", {
 const game = new LiveStream("/stream/game", {
   types: ["snapshot", "state", "players"],
   clock,
-  onMessage: (type, data) => gameTab.onMessage(type, data),
+  onMessage: (type, data) => {
+    gameTab.onMessage(type, data);                          // its state is set at once ...
+    showClock();                                            // ... so Start never shows a second
+  },
   onStatus: (status) => showStatus("game", status),
-  onReopen: () => gameTab.load().catch(() => {}),
+  onReopen: () => gameTab.load().then(() => showClock(), () => {}),
 });
 
 let hiddenAt = null;
@@ -99,11 +103,19 @@ window.addEventListener("pageshow", (event) => {
 
 // ---- the loops: every server second, and every frame for the wheel's hand and the countdown
 
+/** The clock in the top bar: hours and minutes only during a game, so that question 1 cannot be
+    worked out from the second of Start or Stop. Drawn every second and at once when the game's
+    state changes. */
+function showClock(now = clock.now()) {
+  const el = $("#clock");
+  const secret = SECRET.has(gameTab.state?.state);
+  el.textContent = secret ? formatHM(now) : formatClock(now);
+  el.dateTime = new Date(secret ? now - (now % 60_000) : now).toISOString();
+}
+
 function second() {
   const now = clock.now();
-  const el = $("#clock");
-  el.textContent = formatClock(now);
-  el.dateTime = new Date(now).toISOString();
+  showClock(now);
   if (!$("#live").hidden) liveTab.second(now);
   gameTab.second(now);                                      // also closes the answers at the deadline
   setTimeout(second, 1000 - (now % 1000) + 5);              // just after the server's next whole second
@@ -121,7 +133,7 @@ function frame() {
 window.addEventListener("hashchange", route);
 route();
 liveTab.load().catch(() => {});                 // also the first clock samples
-gameTab.load().catch(() => {});
+gameTab.load().then(() => showClock(), () => {});
 live.open();
 game.open();
 second();

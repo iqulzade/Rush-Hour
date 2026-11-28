@@ -84,6 +84,13 @@
       <ul class="checks" data-f="checks"></ul>
       <ul class="warnings" data-f="warnings" aria-live="polite"></ul>
     </section>
+
+    <section class="panel results-panel" aria-labelledby="results-title">
+      <h2 id="results-title">Results</h2>
+      <button type="button" class="primary" data-f="show-results" disabled>Show the results on the projector</button>
+      <p class="note">After Reveal: everybody, with their answers, points and time, full screen. Esc
+        closes it.</p>
+    </section>
   </div>
 
   <section id="stage" class="stage" aria-label="Join the game" hidden>
@@ -98,6 +105,17 @@
     </div>
     <p class="stage-closed" data-f="stage-closed" hidden>Joining is closed.</p>
     <button type="button" class="quiet stage-close" data-f="close-stage">Close</button>
+  </section>
+
+  <section id="board" class="stage board" aria-labelledby="board-title" hidden>
+    <div class="board-head">
+      <h2 id="board-title">Game <span class="num" data-f="board-game"></span></h2>
+      <ul class="board-answers" data-f="board-answers"></ul>
+    </div>
+    <div class="board-columns" data-f="board-columns"></div>
+    <p class="board-note">Time: seconds from Stop until the answers arrived. With the same points, the
+      earlier one ranks first.</p>
+    <button type="button" class="quiet stage-close" data-f="close-board">Close</button>
   </section>
 
   <dialog id="confirm" aria-labelledby="confirm-text">

@@ -1,6 +1,6 @@
 import { ApiError } from "/static/js/net.js";
-import { answerProblem, expectedText, formatClockMs, formatElapsed, joinProblem, lateLines, ordinal,
-         parseAnswer, pickView, said, tidyNickname } from "/static/js/game.js";
+import { answerProblem, answeredText, expectedText, formatClockMs, formatElapsed, joinProblem, lateLines,
+         ordinal, parseAnswer, pickView, readAnswers, said, tidyNickname } from "/static/js/game.js";
 import { GuessPlot, binGuesses, columnOf, summary } from "/static/js/guesses.js";
 import { SecondsGrid, describeList, describeSecond, gridData } from "/static/js/grid.js";
 import { Awake } from "/static/js/wake.js";
@@ -105,6 +105,22 @@ export const tests = [
     ok(closed.field === null && closed.text.includes("closed"), closed.text);
     eq(joinProblem(new ApiError(429, "rate limited")).field, null);
     ok(joinProblem(new TypeError("Failed to fetch")).text.includes("No connection"), "a network error");
+  }],
+
+  ["one press sends what is filled in: an empty box scores 0, but one answer is needed", () => {
+    eq(readAnswers({ 1: " 5 ", 2: "12" }), { send: [[1, 5], [2, 12]], errors: {}, form: null }, "both");
+    eq(readAnswers({ 1: "5", 2: "" }), { send: [[1, 5]], errors: {}, form: null }, "box 2 left empty");
+    eq(readAnswers({ 1: "", 2: "3" }), { send: [[2, 3]], errors: {}, form: null }, "box 1 left empty");
+    eq(readAnswers({ 1: "", 2: "  " }), { send: [], errors: {}, form: "Type at least one answer." });
+    const bad = readAnswers({ 1: "5", 2: "two" });
+    ok(bad.errors[2].includes("0 to 9999") && !bad.errors[1] && bad.form === null, JSON.stringify(bad));
+    eq(readAnswers({ 1: "5", 2: "2" }, { 1: true }).send, [[2, 2]], "after a failed try, only what is left");
+    eq(readAnswers({ 1: "5", 2: "" }, { 1: true }), { send: [], errors: {}, form: null }, "nothing left: final");
+  }],
+
+  ["a player's time: seconds from Stop to their answers", () => {
+    eq([12.4, 0, 3, 59.96].map(answeredText), ["12.4 s", "0.0 s", "3.0 s", "60.0 s"]);
+    eq(answeredText(null), "–");
   }],
 
   ["a refused answer says why; one already stored is fetched, not retried", () => {

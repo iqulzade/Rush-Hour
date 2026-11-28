@@ -57,14 +57,17 @@ It must end with "All checks passed".
    including, the second in which you press Stop.
    - Late students can still join.
    - Talk about the model; press **Stop** whenever you like (about a minute works well).
-6. **Guessing.** The students have 60 s to answer both questions on their phones.
-   - "Answers close" shows the deadline.
+6. **Guessing.** The students have 60 s to answer on their phones.
+   - They fill in one or both boxes and press **Send answers** once. An empty box scores 0. With
+     the same points, the earlier press ranks first.
+   - "Answers close" shows the time left.
    - "Answers" shows how many have answered each question.
    - The game locks by itself at the deadline.
 7. **Locked.** Reveal turns on as soon as the counts are final, normally a few seconds after Stop.
    Press **Reveal**.
-8. **Revealed.** Show the results on the student page: the "Game" link under Join, on the
-   projector. The phones show each student's score.
+8. **Revealed.** Press **Show the results on the projector** (under Results). It shows the right
+   answers, then everybody: rank, answers, points, and their time after Stop. Esc closes it. The
+   phones show each student's score, the counted seconds, and the same list.
 9. **For another round, back to step 1.** The results stay stored. The phones show the join form
    again, so the students scan the new QR or type the new PIN.
 
@@ -90,6 +93,9 @@ It must end with "All checks passed".
 - No deploys, no `ssh cron`, no login to 10.13.2.4, and no restart of any service. On 24 Nov a deploy
   made a start 0.9 s late, and at 1 s a start counts in the wrong second.
 - The admin page may be on the projector: during a game it shows nothing about A, B and C.
+- Until Reveal the clocks on the phones and on the admin page show hours and minutes only, and
+  nobody sees which seconds are counted. That is on purpose: question 1 can't be worked out from
+  a screen.
 
 ## After class
 

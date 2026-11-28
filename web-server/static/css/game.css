@@ -117,11 +117,11 @@
 .window .span { margin: 0 0 var(--gap-1); font-size: var(--text-l); font-weight: 700; }
 .window .note { margin: 0; }
 
-.answer { margin: 0 0 var(--gap-4); }
+.answers { margin: 0 0 var(--gap-4); }
+.answer { margin: 0 0 var(--gap-3); }
 .answer label { display: block; margin-bottom: var(--gap-2); font-weight: 700; }
-.answer-row { display: flex; gap: var(--gap-2); }
-.answer-row input { flex: 0 0 7.5ch; }
-#game .answer-row input { width: 7.5ch; text-align: center; font-weight: 700; }
+#game .answer input { width: 7.5ch; text-align: center; font-weight: 700; }
+.answers > button { margin-top: var(--gap-1); }
 
 .your-answers {
   display: grid;

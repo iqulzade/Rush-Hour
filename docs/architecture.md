@@ -162,13 +162,18 @@ Rules the server enforces:
   the server before Revealed.
 
 At the end: A, B, C on one timeline with every A–B meeting and C hit marked; model
-answers next to real counts; a chart of the guesses with the answer highlighted; top 10.
+answers next to real counts; a chart of the guesses with the answer highlighted; every player
+with their rank, answers, points and time (the seconds from Stop to their answers), on the
+phones and on the admin page's board for the projector.
 
 On the phone (`static/js/game.js`): the QR link `#game&pin=…` fills in the PIN, which then
 leaves the address bar; a line of stops shows where the game is; Running counts up from
-Start; Guessing shows the countdown to the server's deadline (also in the top bar) and the
-counted seconds, which the server sends with the state (`window`: S, E, seconds) so that
-the page never applies the counting rule itself; each answer is sent once. Phones that
+Start; Guessing shows the countdown to the server's deadline (also in the top bar). Until
+Reveal no screen shows a counted second or the second of Start or Stop (28 Nov), so question
+1 can't be read off: the clocks show hours and minutes only, and the counted seconds come at
+the reveal, from the server's results (`window`: S, E, seconds), so that the page never
+applies the counting rule itself. Both answers go with one press of "Send answers" (an empty
+box scores 0); the press is final. Phones that
 joined keep their screen on from Start to Reveal (Screen Wake Lock) and are taken to the
 Game tab when the answers open and when the results come. The reveal shows the seconds
 grid (`grid.js`: a row per minute, a column per second, A–B meetings red, C hits ringed)

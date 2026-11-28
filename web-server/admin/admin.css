@@ -40,12 +40,13 @@
 @media (min-width: 1000px) {
   .console {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-    grid-template-areas: "game join" "checks join";
+    grid-template-areas: "game join" "checks results";
     align-items: start;
   }
   .game-panel { grid-area: game; }
   .join-panel { grid-area: join; }
   .checks-panel { grid-area: checks; }
+  .results-panel { grid-area: results; }
 }
 
 .panel h2 { font-size: var(--text-l); }
@@ -138,7 +139,7 @@
 .qr .qr-light { fill: var(--paper); }
 .qr .qr-dark { fill: var(--ink); }
 .link { margin-bottom: var(--gap-2); font-family: var(--mono); }
-.join-panel .primary { margin: var(--gap-2) 0 var(--gap-3); }
+.join-panel .primary, .results-panel .primary { margin: var(--gap-2) 0 var(--gap-3); }
 
 dialog {
   max-width: 30rem;
@@ -177,3 +178,27 @@ dialog p { font-size: var(--text-l); }
 .stage-players { margin: 0; color: var(--graphite); font-size: clamp(20px, 2.2vw, 44px); }
 .stage-closed { font: 700 clamp(32px, 5vw, 96px) var(--serif); }
 .stage-close { position: absolute; top: var(--gap-4); right: var(--gap-4); }
+
+/* ---- the board: everybody after Reveal, 16 rows to a column, read from the back row -------- */
+
+.board { place-items: start stretch; align-content: start; gap: 2.5vh; overflow: auto; }
+.board-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1vh 4vw; padding-right: 8rem; }
+.board-head h2 { margin: 0; font: 700 clamp(28px, 3.2vw, 64px) var(--serif); }
+.board-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1vh 3vw;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: clamp(18px, 1.8vw, 36px);
+}
+.board-answers .right { color: var(--signal); font-family: var(--mono); }   /* the right answers */
+.board-columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2vh 3vw; }
+.board-columns table { flex: 1 1 26rem; border-collapse: collapse; font-size: clamp(16px, 1.45vw, 30px); }
+.board-columns th, .board-columns td { padding: 0.32em 0.6em; border-bottom: 1px solid var(--rail); text-align: right; }
+.board-columns :is(th, td):nth-child(2) { text-align: left; }
+.board-columns thead th { color: var(--graphite); font-weight: 400; border-bottom: 2px solid var(--ink); }
+.board-columns td { font-family: var(--mono); white-space: nowrap; }
+.board-columns tbody th { font-weight: 700; overflow-wrap: anywhere; }
+.board-note { margin: 0; color: var(--graphite); font-size: clamp(14px, 1.2vw, 24px); }

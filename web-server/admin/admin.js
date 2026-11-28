@@ -1,11 +1,13 @@
 // The admin page, on this server only (127.0.0.1, never through Cloudflare). The token is typed
 // once per browser tab and kept in sessionStorage, never in an address; every request sends it
 // as a Bearer header. The status is read every second. The stage view is what the projector
-// shows while the class joins: the QR, the PIN, the address and the number of players.
+// shows while the class joins: the QR, the PIN, the address and the number of players. The
+// board is what it shows after Reveal: everybody's rank, answers, points and time, read from
+// the public /api/results. While A, B and C are secret no time here shows its seconds.
 
-import { ServerClock, formatClock, formatCountdown } from "/static/js/clock.js";
-import { ACTIONS, STEPS, askText, checks, groupPin, hint, nextAction, qrViewBox, warnings,
-         windowText } from "./admin-view.js";
+import { ServerClock, formatCountdown } from "/static/js/clock.js";
+import { ACTIONS, STEPS, answersLine, askText, checks, clockText, groupPin, hint, nextAction, qrViewBox,
+         resultCells, resultColumns, warnings, windowText } from "./admin-view.js";
 
 const TOKEN_KEY = "rush.admin";
 const NS = "http://www.w3.org/2000/svg";
@@ -46,6 +48,8 @@ async function call(method, path) {
 
 let status = null;
 let qr = null;
+let board = null;                                // /api/results of the revealed game
+let boardLoading = false;
 let busy = false;
 let round = 0;                                   // one polling loop at a time: an old one stops
 
@@ -60,6 +64,7 @@ function signedIn(on) {
   else {
     status = null;
     qr = null;
+    board = null;
     showConnection(null);
     $("#token").focus();
   }
@@ -192,13 +197,17 @@ function render() {
   field("stage-players-word").textContent = s.players === 1 ? "player has" : "players have";
   field("stage-closed").hidden = joining;
   $(".stage-join").hidden = !joining;
+  const revealed = s.state === "revealed";
+  if (revealed && board?.game_id !== s.game_id) loadBoard();
+  field("show-results").disabled = !(revealed && board?.game_id === s.game_id);
+  if (!revealed && !$("#board").hidden) showBoard(false);       // a new game: the old list goes
   second();
 }
 
 /** Every second: the clock in the bar and the time left to answer. */
 function second() {
   const now = clock.now();
-  $("#clock").textContent = formatClock(now);
+  $("#clock").textContent = clockText(now, status?.state);
   if (status) {
     field("deadline").textContent = status.state === "guessing" && status.deadline_us
       ? `${formatCountdown(status.deadline_us / 1000 - now)} left` : "–";
@@ -238,7 +247,7 @@ for (const { act, label, ask: asks } of ACTIONS) {
     const note = field("action");
     try {
       status = await call("POST", `/api/admin/${act}`);
-      note.textContent = `${label}: done at ${formatClock(clock.now())}.`;
+      note.textContent = `${label}: done at ${clockText(clock.now(), status.state)}.`;
       note.classList.remove("is-error");
     } catch (err) {
       note.textContent = `${label} was refused: ${err.message}.`;
@@ -265,11 +274,80 @@ function showStage(on) {
 
 field("show-stage").addEventListener("click", () => showStage(true));
 field("close-stage").addEventListener("click", () => showStage(false));
+
+// ---- the board: everybody after Reveal -------------------------------------------------------
+
+async function loadBoard() {
+  if (boardLoading) return;
+  boardLoading = true;
+  try {
+    board = await call("GET", "/api/results");
+    drawBoard();
+    if (status) render();
+  } catch {
+    board = null;                                // asked again with the next status
+  } finally {
+    boardLoading = false;
+  }
+}
+
+function drawBoard() {
+  field("board-game").textContent = String(board.game_id);
+  field("board-answers").replaceChildren(...answersLine(board).map(([question, right, model]) => {
+    const li = document.createElement("li");
+    const count = document.createElement("b");
+    count.className = "right num";
+    count.textContent = right;
+    li.append(`${question}: `, count, ` (${model})`);
+    return li;
+  }));
+  field("board-columns").replaceChildren(...resultColumns(board.leaderboard || []).map((rows) => {
+    const table = document.createElement("table");
+    const head = table.createTHead().insertRow();
+    for (const text of ["#", "Nickname", "1", "2", "Points", "Time"]) {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.textContent = text;
+      head.append(th);
+    }
+    const body = table.createTBody();
+    for (const row of rows) {
+      const tr = body.insertRow();
+      resultCells(row).forEach((text, i) => {
+        const cell = document.createElement(i === 1 ? "th" : "td");
+        if (i === 1) cell.scope = "row";
+        else cell.className = "num";
+        cell.textContent = text;
+        tr.append(cell);
+      });
+    }
+    return table;
+  }));
+}
+
+function showBoard(on) {
+  $("#board").hidden = !on;
+  if (on) {
+    $("#board").requestFullscreen?.().catch(() => {});
+    field("close-board").focus();
+    return;
+  }
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  field("show-results").focus();
+}
+
+field("show-results").addEventListener("click", () => showBoard(true));
+field("close-board").addEventListener("click", () => showBoard(false));
+
 document.addEventListener("fullscreenchange", () => {
-  if (!document.fullscreenElement && !$("#stage").hidden) showStage(false);    // Esc left full screen
+  if (document.fullscreenElement) return;        // Esc left full screen: close what was shown
+  if (!$("#stage").hidden) showStage(false);
+  if (!$("#board").hidden) showBoard(false);
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !$("#stage").hidden) showStage(false);
+  if (event.key !== "Escape") return;
+  if (!$("#stage").hidden) showStage(false);
+  if (!$("#board").hidden) showBoard(false);
 });
 
 // ---- start ----------------------------------------------------------------------------------

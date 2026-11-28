@@ -479,6 +479,16 @@ def test_a_pause_that_does_not_hold_the_counts_back_fails(statuses):
     assert rep.failures == 1
 
 
+def test_the_results_list_is_best_first_by_points_then_by_time():
+    def row(total, seconds):
+        return {"total": total, "answered_s": seconds}
+    assert tool.best_first([row(3000, 12.4), row(3000, 15.0), row(2900, 3.1), row(0, 4.0), row(0, None)])
+    assert not tool.best_first([row(3000, 15.0), row(3000, 12.4)])       # with the same points, the later first
+    assert not tool.best_first([row(0, None), row(0, 4.0)])              # no answer before an answer
+    assert not tool.best_first([row(2900, 1.0), row(3000, 9.9)])         # fewer points first
+    assert tool.best_first([])
+
+
 def test_the_range_of_a_third_holds_99_percent():
     lo, hi = tool.third_range(60)
     assert (lo, hi) == (11, 30)

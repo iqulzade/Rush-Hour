@@ -326,8 +326,29 @@ def test_results_use_plain_stamps_and_show_the_model_only_beside_them(game):
     assert r["q2"]["log"] == real_counts([(j, t) for _, _, j, t, *_ in rows], S, E)[1]
     assert len(r["meetings"]) == r["q1"]["log"] and len(r["c_hits"]) == r["q2"]["log"]
     assert r["leaderboard"][0] == {"rank": 1, "nickname": "Ayla", "answer1": model_q1(S, E),
-                                   "answer2": None, "score1": 1000, "score2": 0, "total": 1000}
+                                   "answer2": None, "score1": 1000, "score2": 0, "total": 1000,
+                                   "answered_s": 0.0}         # answered right at Stop
     assert "player_id" not in str(r)                  # ids stay on the server
+
+
+def test_results_list_every_player_with_the_seconds_from_stop_to_their_last_answer(game):
+    game.start()
+    game.clock.advance(30)
+    game.stop()
+    stop = game.row["stop_us"]
+    for i in range(12):                               # more than the 10 the phones showed before
+        game.db.add_player(f"p{i}", game.game_id, f"P{i:02d}", f"p{i:02d}", game.clock())
+    for i in range(11):                               # the same points; P11 never answers
+        game.clock.t = stop + (i + 1) * 1_234_567
+        game.answer(f"p{i}", 1, 0)
+    game.clock.t = stop + 61 * US
+    game.lock_if_due()
+    game.set_watermark(stop + 2 * US)
+    game.reveal()
+    board = game.results()["leaderboard"]
+    assert [row["nickname"] for row in board] == [f"P{i:02d}" for i in range(12)]   # ties: the earlier answer first
+    assert [row["rank"] for row in board] == list(range(1, 13))
+    assert [row["answered_s"] for row in board] == [1.2, 2.5, 3.7, 4.9, 6.2, 7.4, 8.6, 9.9, 11.1, 12.3, 13.6, None]
 
 
 def store(game, starts):

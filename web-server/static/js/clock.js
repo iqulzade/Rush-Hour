@@ -68,6 +68,11 @@ export function formatHM(epochMs) {
   return formatClock(epochMs).slice(0, 5);
 }
 
+/** A player's time in the results: the seconds from Stop to their answers, "12.4 s"; "–" without. */
+export function answeredText(seconds) {
+  return typeof seconds === "number" ? `${seconds.toFixed(1)} s` : "–";
+}
+
 /** Minute m of a day (0 to 1439) as "HH:MM". */
 export function formatMinute(m) {
   return `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
