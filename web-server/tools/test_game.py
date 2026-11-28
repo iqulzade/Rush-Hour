@@ -436,10 +436,15 @@ def summary(games, rep):
 
 
 async def probe(public, player, label, seen):
-    """GET every public endpoint while A, B, C are secret; note anything that leaks."""
+    """GET every public endpoint while A, B, C are secret; note anything that leaks, and an
+    answer that is not JSON, with its status (Cloudflare's rate rule answers 429 with a page)."""
     for path, client in (("/api/state", public), ("/api/health", public),
                          ("/api/results", public), ("/api/me", player.http)):
-        found = leaks((await client.get(path)).json())
+        r = await client.get(path)
+        try:
+            found = leaks(r.json())
+        except ValueError:
+            found = f"no JSON (status {r.status_code})"
         if found:
             seen.append(f"{label} {path}: {found}")
 
@@ -477,7 +482,10 @@ async def watch_restart(public, players, start, minutes, rep):
     rep.check((state["state"], state["game_id"], state["start_us"]) == ("running", start["game_id"], start["start_us"]),
               f"the same game {start['game_id']} runs on, with the same Start")
     known = await asyncio.gather(*(p.http.get("/api/me") for p in players))
-    rep.check(all(r.status_code == 200 for r in known), f"all {len(players)} players are still known by their cookies")
+    ok = all(r.status_code == 200 for r in known)
+    codes = sorted(Counter(r.status_code for r in known).items())
+    rep.check(ok, f"all {len(players)} players are still known by their cookies"
+              + ("" if ok else ": " + ", ".join(f"{code} x {n}" for code, n in codes)))
     return answered, back
 
 

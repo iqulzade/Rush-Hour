@@ -164,6 +164,27 @@ def test_the_restart_check_sees_what_got_lost(monkeypatch, back, players, failur
     assert watch(monkeypatch, states, map(Known, players)) == failures
 
 
+def test_the_restart_check_names_the_answers_it_got_for_players_not_known(monkeypatch, capsys):
+    """28 Nov, game 36: right after the restart Cloudflare's rate rule answered for the app."""
+    assert watch(monkeypatch, [RUNNING, RUNNING, None, None, RUNNING], map(Known, [200, 429, 200])) == 1
+    assert "all 3 players are still known by their cookies: 200 x 2, 429 x 1" in capsys.readouterr().out
+
+
+def test_the_probe_notes_an_answer_that_is_not_json_instead_of_crashing():
+    def answer(request):
+        if request.url.path == "/api/me":
+            return httpx.Response(429, text="<!DOCTYPE html><title>rate limited</title>")
+        return httpx.Response(200, json={"type": "state", "state": "running"})
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer), base_url="http://rush.test") as client:
+            seen = []
+            await tool.probe(client, SimpleNamespace(http=client), "Running", seen)
+            return seen
+
+    assert asyncio.run(scenario()) == ["Running /api/me: no JSON (status 429)"]
+
+
 def test_the_restart_check_needs_a_restart_and_a_quick_one(monkeypatch):
     assert watch(monkeypatch, [RUNNING] * 3, minutes=0) == 1             # nobody ended it
     monkeypatch.setattr(tool, "RESTART_LIMIT_S", 0.05)
