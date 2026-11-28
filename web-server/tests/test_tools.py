@@ -2,6 +2,7 @@
 names are looked up at a public DNS server."""
 
 import asyncio
+import itertools
 import socket
 import struct
 import sys
@@ -177,3 +178,35 @@ def test_no_answer_is_no_state():
 
     for answers, want in (([None], None), ([503], None), ([200], RUNNING)):
         assert asyncio.run(ask()) == want
+
+
+# ---- test_game: a rehearsal waits for real phones --------------------------------------------
+
+class Lobby:
+    """The admin calls of a game in Lobby with the given player counts, one per status."""
+
+    def __init__(self, counts):
+        self.counts, self.posted = iter(counts), []
+
+    async def get(self, path):
+        return httpx.Response(200, json={"state": "lobby", "players": next(self.counts), "start_refused": None})
+
+    async def post(self, path):
+        self.posted.append(path)
+        return httpx.Response(200, json={})
+
+
+def test_the_game_waits_in_lobby_until_the_phones_are_in(capsys):
+    lobby = Lobby([30, 30, 31])
+    asyncio.run(tool.wait_for_phones(lobby, 30, 1, 7, "048213", tool.Report()))
+    assert lobby.posted == [] and "1 phone(s) joined" in capsys.readouterr().out
+    with pytest.raises(StopIteration):
+        next(lobby.counts)                                   # it asked until the phone was in
+
+
+def test_without_the_phones_the_game_is_discarded_so_a_new_run_starts_anew(monkeypatch):
+    monkeypatch.setattr(tool, "PHONE_WAIT_S", 0.6)
+    lobby = Lobby(itertools.repeat(30))
+    with pytest.raises(SystemExit, match="the game was discarded"):
+        asyncio.run(tool.wait_for_phones(lobby, 30, 1, 7, "048213", tool.Report()))
+    assert lobby.posted == ["/api/admin/discard"]

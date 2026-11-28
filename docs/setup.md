@@ -112,7 +112,10 @@ every tunnel of the account; the tunnel does not need it.
    ```
 
    The rule installed on 28 Nov lacks `/api/schedule` and `/api/starts` (build step 5.2 added
-   them): edit its expression to the one above.
+   them): edit its expression to the one above. Then, with no game running, check it once:
+   `web-server\.venv\Scripts\python web-server\tools\check_online.py --rate-rule`. It sends 600
+   quick requests to the two paths and passes when Cloudflare refuses them; this server's
+   address is then blocked on the rule's paths for 10 s.
 
 3. Only look, they hold for the whole zone: SSL/TLS > Edge Certificates > Always Use HTTPS, and
    Security > Settings > Bot fight mode. If Always Use HTTPS is off, add Rules > Redirect Rules:

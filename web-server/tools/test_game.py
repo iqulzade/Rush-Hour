@@ -7,6 +7,8 @@ calls ask for 127.0.0.1 by themselves), so there:
     --public-host rush.baysarb.com
 Through Cloudflare (players and streams online, admin calls on this machine):
     --url https://rush.baysarb.com --public-dns --admin-url http://127.0.0.1:8000
+A rehearsal with real phones: --phones N keeps the game in Lobby until N phones have joined
+(by the QR on the admin page's stage view, or the PIN), then it plays on with them.
 
 With --restart-wait MINUTES the game stays Running until somebody has ended the app's process
 and it is back (checked: within 10 s, the same game, the players still known).
@@ -47,6 +49,7 @@ US = 1_000_000
 NATS_URL = "nats://10.13.2.3:4222"
 TLS = httpx.create_ssl_context()         # shared: making one per player takes 0.25 s each
 RESTART_LIMIT_S = 10
+PHONE_WAIT_S = 180                       # how long --phones waits for the phones in Lobby
 SECRET_KEYS = {"q1", "q2", "timeline", "meetings", "c_hits", "late_stamps", "missing",
                "late_starts", "late_warning", "leaderboard", "guesses", "score"}
 
@@ -196,6 +199,23 @@ async def wait_for(admin, test, what, timeout):
         await asyncio.sleep(0.5)
 
 
+async def wait_for_phones(admin, joined, phones, gid, pin, rep):
+    """Stay in Lobby until `phones` players more than the script's own `joined` are in: real
+    phones. If they don't come, the game is discarded, so that the next run starts a new one
+    (in this one the script's nicknames are taken)."""
+    rep.info(f"Lobby: join game {gid} with {phones} phone(s), by the QR on the admin page's stage "
+             f"view or the PIN {pin} (waiting up to {PHONE_WAIT_S} s)")
+    try:
+        status = await wait_for(admin, lambda s: s["players"] >= joined + phones,
+                                f"{phones} phone(s) to join", PHONE_WAIT_S)
+    except SystemExit:
+        code = (await admin.post("/api/admin/discard")).status_code
+        ended = "the game was discarded" if code == 200 else f"discarding the game was refused ({code})"
+        raise SystemExit(f"{phones} phone(s) did not join game {gid} within {PHONE_WAIT_S} s: "
+                         f"{ended}; run this again") from None
+    rep.info(f"{status['players'] - joined} phone(s) joined")
+
+
 async def probe(public, player, label, seen):
     """GET every public endpoint while A, B, C are secret; note anything that leaks."""
     for path, client in (("/api/state", public), ("/api/health", public),
@@ -267,6 +287,8 @@ async def play(args, token, number, rep):
             r = await public.post("/api/join", json={"pin": wrong, "nickname": f"g{gid}wrong"})
             refused.append(("join with a wrong PIN", 403, r.status_code))
             refused.append(("answer in Lobby", 409, (await players[0].answer(1, 5)).status_code))
+            if args.phones:
+                await wait_for_phones(admin, len(players), args.phones, gid, pin, rep)
 
             status = await wait_for(admin, lambda s: s["can"]["start"], "Start to be allowed", 140)
             rep.info(f"clock offset {status['clock']['offset_ms']:+.3f} ms "
@@ -396,6 +418,8 @@ def main():
     parser.add_argument("--admin-url", help="admin calls (default: --url)")
     parser.add_argument("--admin-host", help="the name admin calls ask for")
     parser.add_argument("--public-dns", action="store_true", help="look the name up at a public DNS server")
+    parser.add_argument("--phones", type=int, default=0, metavar="N",
+                        help="wait in Lobby until N real phones have joined (rehearsals)")
     parser.add_argument("--restart-wait", type=float, metavar="MINUTES",
                         help="stay Running until the app's process was ended and is back")
     args = parser.parse_args()

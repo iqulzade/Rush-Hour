@@ -205,10 +205,15 @@ would show when they start).
 - Dev run: `.venv\Scripts\python tools\run_app.py --port 8001` (127.0.0.1, one worker; the
   service has port 8000).
 - Test games against the running app: `.venv\Scripts\python tools\test_game.py --games 3`
-  (the service: add `--public-host rush.baysarb.com`)
+  (the service: add `--public-host rush.baysarb.com`; a rehearsal with real phones that join by
+  the stage view's QR: add `--phones 1`, and the game waits in Lobby until they are in)
 - Starts stored once and on schedule: `.venv\Scripts\python tools\check_stream.py starts FROM TO`;
   how late A and B were stamped: `.venv\Scripts\python tools\check_stream.py lateness [HOURS]`
 - The site through the internet (tunnel running, no game):
-  `.venv\Scripts\python tools\check_online.py`; `--local` tries it against the service.
+  `.venv\Scripts\python tools\check_online.py`. It also checks that the page and its files
+  arrive byte for byte as `web.ps1` ships HEAD. `--local` tries it against the service (right
+  after a deploy too). `--rate-rule` only proves that Cloudflare's rate rule counts
+  `/api/schedule` and `/api/starts`: 600 quick requests, after which this server's address is
+  blocked on the rule's paths for 10 s.
 - Tests: `python -m pytest`
 - Restarting the Windows services needs the user (admin rights): ask, don't try.

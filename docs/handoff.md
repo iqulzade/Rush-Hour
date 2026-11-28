@@ -48,7 +48,7 @@ Don't push unless the user asks.
 | 5.3 Live tab: wheel, next rush hours, lanes, one job explained | done | 91fa4e8, 9565aa6 |
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
-| 5.6 Online: deploy, rate rule, `check_online.py` for the pages, rehearsal | **next** | |
+| 5.6 Online: deploy, rate rule, `check_online.py` for the pages, rehearsal | **in progress**: tools done | see section 3 |
 | 6 Tests: 10 games, 60 players, faults, classroom rehearsal | later | |
 
 What runs where:
@@ -64,44 +64,53 @@ What runs where:
 - **Cloudflare:** cache rule `Rush Hour: never cache`; rate rule `Rush Hour flood` (400 requests
   per 10 s per IP). The rule still lacks `/api/schedule` and `/api/starts`: the full expression
   is in `docs/setup.md`, section 4 B.2.
-- **Tests:** `python -m pytest` in `web-server/`: 2557 passed at d8c12be. Ten of them
-  (`tests/test_js.py`) drive headless Chrome.
+- **Tests:** `python -m pytest` in `web-server/`: 2571 passed with the 5.6 tools (2557 at
+  d8c12be). Ten of them (`tests/test_js.py`) drive headless Chrome.
 
 ## 3. What comes next
 
 ### Step 5.6, online
 
-It is the last part of the approved step 5 plan. Plan its details and show them before
-changing anything.
+It is the last part of the approved step 5 plan. Its own plan, approved on 28 Nov, is the
+current plan file (section 8). Both questions in it were answered yes: prove the rate rule with
+`--rate-rule`, and rehearse with two games.
 
-1. **The user**, in PowerShell as administrator, from the repo root, runs
-   `powershell -File deploy\web.ps1`. It deploys the current commit. It refuses while there are
-   uncommitted or untracked files, or while a game is running. Then the user:
-   - edits the rate rule to the expression in `docs/setup.md`, section 4 B.2;
-   - starts the tunnel: `Start-Service rush-tunnel`.
-2. **Claude** extends `web-server/tools/check_online.py`, with tests in
-   `tests/test_check_online.py`. The admin API routes are already covered: the tool takes them
-   from the app, so `/api/admin/qr` is included. New checks:
-   - `/` and its `/static/` files arrive with `PAGE_CSP`, the Permissions-Policy and `no-cache`;
-   - `/api/schedule` and `/api/starts` answer and are not cached;
-   - the admin page's files (`/admin/`, `/admin/admin.js`, ...) are refused on the public name.
-3. **Rehearsal through Cloudflare.** The user opens the admin page on 10.13.2.3 and shows the
-   stage view. Their phone joins by the QR while 30 simulated players play along:
-   `web-server\.venv\Scripts\python web-server\tools\test_game.py --url https://rush.baysarb.com --public-dns --admin-url http://127.0.0.1:8000`.
-   Check:
-   - the QR fills in the PIN;
-   - the phone's countdown matches the admin page;
-   - a phone that sleeps and wakes catches up;
-   - Q1 log == model.
+**Done:** the tools, committed as "Online checks for the pages, and a test game that waits for
+a phone (build step 5.6)".
+- `tools/check_online.py`:
+  - checks that `/` and every file under `/static/` arrive byte for byte as `web.ps1` ships
+    HEAD, with their types and the page's policy;
+  - covers the admin page in its admin checks;
+  - has `--rate-rule`.
+- `tools/test_game.py --phones N` waits in Lobby until N real phones have joined.
+- One trap: `git archive` gives the text files CRLF here (core.autocrlf), while the working tree
+  has LF. So the online check compares with the archive, not with the working tree.
+- Before the deploy, `check_online.py --local` duly failed: the service's `index.html` and
+  files were those of 9565aa6.
 
-   `test_game.py` makes its own new game and presses Start as soon as the server allows it, so
-   the phone joins while the game is Running (joining closes at Stop). Give it time with
-   `--seconds 120`, or ask the user whether the phone should also see Lobby. That would need a
-   wait in Lobby added to the script.
+**Next, in this order:**
+1. **The user** runs `powershell -File deploy\web.ps1` as administrator, from the repo root.
+   It refuses while there are uncommitted or untracked files, or while a game is running.
+2. **Claude** runs `check_online.py --local`: every check must pass now.
+3. **The user** edits the rate rule to the expression in `docs/setup.md` 4 B.2, then runs
+   `Start-Service rush-tunnel`.
+4. **Claude** runs `check_online.py` through Cloudflare (about 3 minutes, no game).
+5. **Rehearsal game 1, by hand.** The user runs it from the admin page, with their phone joining
+   by the stage view's QR. Check:
+   - the PIN is filled in, and the address bar loses it;
+   - the screen stays on;
+   - the wheel stays shuttered;
+   - after Stop the phone switches to the Game tab, and its countdown matches the admin page;
+   - at Reveal, Q1's model equals the log.
+6. **Rehearsal game 2.** Claude runs
+   `web-server\.venv\Scripts\python web-server\tools\test_game.py --url https://rush.baysarb.com --public-dns --admin-url http://127.0.0.1:8000 --phones 1`,
+   and the user's phone joins by the QR. Locked during Running and woken after Stop, the phone
+   must catch up. The script must end with "All checks passed."
+7. **Claude** runs `check_online.py --rate-rule`, last and with no game: Cloudflare must refuse
+   the requests, and the block must end after 10 s.
+8. **The user** runs `Stop-Service rush-tunnel`. Then record the results here, and commit.
 
-   No real phone has scanned the QR yet; the rehearsal is the first time.
-4. Afterwards the user stops the tunnel: `Stop-Service rush-tunnel`. Then commit and update this
-   file.
+No real phone has scanned the QR yet; the rehearsal is the first time.
 
 ### Step 6, tests (plan mode first)
 
@@ -262,8 +271,10 @@ These are not in `CLAUDE.md`, and they stay in force.
 - **Memory notes** (the same lessons, with their history):
   `%USERPROFILE%\.claude\projects\<folder named after this repo's path>\memory\`, index
   `MEMORY.md`.
-- **The approved step 5 plan:**
-  `%USERPROFILE%\.claude\plans\jolly-humming-quilt-of-bbeefb36-07d7-4702-8d63-6af9446008b1.md`.
+- **The approved plans:**
+  - step 5 (the pages): `%USERPROFILE%\.claude\plans\step-5-pages-approved.md`;
+  - step 5.6, the current one:
+    `%USERPROFILE%\.claude\plans\jolly-humming-quilt-of-bbeefb36-07d7-4702-8d63-6af9446008b1.md`.
 - **The earlier session's transcript:** `bbeefb36-07d7-4702-8d63-6af9446008b1.jsonl` in the same
   projects folder. It is 57 MB, and grep with context is too slow on it: search it with a short
   Python script.
