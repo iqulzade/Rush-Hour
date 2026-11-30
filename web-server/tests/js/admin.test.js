@@ -1,5 +1,5 @@
 import { ACTIONS, answersLine, askText, checks, clockText, groupPin, hint, nextAction, qrViewBox, resultCells,
-         resultColumns, warnings, windowText } from "/admin/admin-view.js";
+         resultColumns, timerView, warnings, windowText } from "/admin/admin-view.js";
 import { eq, ok } from "./assert.js";
 
 const M0 = 1_795_809_600 + 15 * 3600 + 52 * 60;  // Sat 28 Nov 2026 15:52:00 Baku, in seconds
@@ -19,6 +19,23 @@ function status(changes = {}) {
 }
 
 export const tests = [
+  ["the big timer: up while Running, down to the lock with the game's length, then the length", () => {
+    const start = (M0 + 6) * 1e6 + 700_000, stop = start + 62_400_000, deadline = stop + 30_000_000;
+    const ms = (us) => us / 1000;
+    eq(timerView(status(), ms(start)), null, "Lobby: no timer");
+    eq(timerView(status({ state: "running", start_us: start }), ms(start) + 61_999),
+       { label: "Running for", value: "1:01", note: "" }, "whole seconds since Start, counting up");
+    eq(timerView(status({ state: "guessing", start_us: start, stop_us: stop, deadline_us: deadline }), ms(stop) + 5_200),
+       { label: "Answers close in", value: "0:25", note: "The game ran for 1:02." });
+    eq(timerView(status({ state: "guessing", start_us: start, stop_us: stop, deadline_us: deadline }), ms(deadline) + 900).value,
+       "0:00", "never below 0:00");
+    for (const state of ["locked", "revealed", "discarded"]) {
+      eq(timerView(status({ state, start_us: start, stop_us: stop, deadline_us: deadline }), ms(deadline) + 60_000),
+         { label: "The game ran for", value: "1:02", note: "" }, state);
+    }
+    eq(timerView(status({ state: "discarded", start_us: start }), ms(start) + 9_000), null, "discarded before Stop");
+  }],
+
   ["one main button per state, none while the deadline runs", () => {
     eq(["lobby", "running", "guessing", "locked", "revealed", "discarded"].map(nextAction),
        ["start", "stop", null, "reveal", "new-game", "new-game"]);

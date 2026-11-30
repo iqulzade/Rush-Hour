@@ -78,7 +78,14 @@
   border-radius: 2px;
   font: 700 var(--text-m) / 1 var(--mono);
 }
-.ahead { margin-top: var(--gap-5); padding-top: var(--gap-4); border-top: var(--rule); }
+/* the rules, under the view in Lobby and Running */
+.rules { margin-top: var(--gap-6); padding-top: var(--gap-4); border-top: var(--rule); }
+.rules h3 { margin: 0 0 var(--gap-3); }
+.rules-lead { margin: 0 0 var(--gap-2); font-weight: 700; }
+.rules-list { margin: var(--gap-4) 0 0; }
+.rules-list dt { margin-top: var(--gap-3); font-weight: 700; }
+.rules-list dd { margin: var(--gap-1) 0 0; }
+.rules-list ul { margin: var(--gap-1) 0 0; padding-left: 1.1rem; }
 
 .qn {                                  /* a question's number, set like a platform sign */
   display: inline-grid;

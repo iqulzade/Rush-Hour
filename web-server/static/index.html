@@ -103,7 +103,7 @@
 
     <form data-view="join" class="join" novalidate hidden>
       <h3>Join the game</h3>
-      <p class="note" data-slot="again" hidden>A new game has started. Join it with the PIN on the screen.</p>
+      <p class="note" data-slot="again" hidden>A new game has started. Press Join to play again: the PIN stays the same.</p>
       <label class="field" for="join-pin"><span>PIN</span>
         <input id="join-pin" class="pin num" name="pin" inputmode="numeric" autocomplete="off"
                maxlength="7" spellcheck="false" enterkeyhint="next" aria-describedby="join-pin-error">
@@ -123,13 +123,6 @@
       <p class="say">You're in as <b data-slot="nickname"></b>.</p>
       <p>The game starts soon. Keep this page open.</p>
       <p><span class="num" data-slot="players">0</span> <span data-slot="players-word">players</span> in this game.</p>
-      <section class="ahead" aria-labelledby="ahead-lobby">
-        <h3 id="ahead-lobby">After Stop you answer</h3>
-        <ol class="questions">
-          <li>How many times did A and B start in the same second?</li>
-          <li>How many times did C start in the same second as A or B?</li>
-        </ol>
-      </section>
     </div>
 
     <div data-view="running" hidden>
@@ -137,11 +130,8 @@
       <p>Their starts are hidden until the reveal.</p>
       <p class="clock-line"><span class="label">Running for</span>
         <span class="big num" data-slot="since">0:00</span></p>
-      <p class="note">When the presenters press Stop, the countdown starts and you answer:</p>
-      <ol class="questions">
-        <li>How many times did A and B start in the same second?</li>
-        <li>How many times did C start in the same second as A or B?</li>
-      </ol>
+      <p class="note">When the presenters press Stop, the countdown starts: 30 s for the two
+        questions below.</p>
     </div>
 
     <div data-view="guessing" hidden>
@@ -151,7 +141,8 @@
         <div class="track" aria-hidden="true"><div class="fill" data-slot="fill"></div></div>
       </div>
       <p class="say if-not-joined">The game has stopped and joining is closed. The results come at the reveal.</p>
-      <p class="note">Which seconds counted stays hidden until the reveal.</p>
+      <p class="note">The game ran for <span class="num" data-slot="ran">0:00</span>. Which seconds
+        counted stays hidden until the reveal.</p>
       <form class="answers if-joined" novalidate>
         <div class="answer" data-q="1">
           <label for="answer-1"><span class="qn num">1</span>
@@ -269,8 +260,41 @@
 
     <div data-view="discarded" hidden>
       <p class="say">This game ended without results.</p>
-      <p>Wait for the next one: the presenters start it with a new PIN.</p>
+      <p>Wait for the next one: the presenters start it, with the same PIN.</p>
     </div>
+
+    <section id="rules" class="rules" aria-labelledby="rules-title" hidden>
+      <h3 id="rules-title">How the game works</h3>
+      <p class="rules-lead">After Stop you have 30 s to answer:</p>
+      <ol class="questions">
+        <li>How many times did A and B start in the same second?</li>
+        <li>How many times did C start in the same second as A or B?</li>
+      </ol>
+      <dl class="rules-list">
+        <dt>The jobs</dt>
+        <dd>Three jobs start on the cron server all the time:
+          <ul>
+            <li><b>A</b> every 4 s, at seconds 2, 6, 10, … of each minute;</li>
+            <li><b>B</b> every 6 s, at seconds 0, 6, 12, …;</li>
+            <li><b>C</b> once in every 10 s, at a random second.</li>
+          </ul>
+        </dd>
+        <dt>What counts</dt>
+        <dd>Only the whole seconds between Start and Stop: from the first full second after Start up
+          to, but not including, the second in which Stop is pressed. The starts stay hidden until
+          the reveal; you see how long the game runs.</dd>
+        <dt>Answering</dt>
+        <dd>Fill in one or both boxes, then press <b>Send answers</b> once. An empty box scores 0.</dd>
+        <dt>Points</dt>
+        <dd>Question 1: up to 1000, minus 100 for each one you are off (off by 2: 800).
+          Question 2: up to 2000, minus 200 for each one you are off. Never below 0.</dd>
+        <dt>Ties</dt>
+        <dd>With the same points, whoever's answers arrived first after Stop ranks first. Your
+          time is shown to the millisecond.</dd>
+        <dt>At the reveal</dt>
+        <dd>The real starts, the right answers, and everybody's points and times.</dd>
+      </dl>
+    </section>
   </section>
 
   <noscript><p class="note">This page needs JavaScript to show the server live.</p></noscript>

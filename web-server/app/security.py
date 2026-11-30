@@ -121,9 +121,10 @@ class AdminNameOnly:
 
 # ---- PIN and nicknames ----------------------------------------------------------------
 
-def new_pin():
-    """A fresh 6-digit PIN for each game (it goes into the QR code in step 5)."""
-    return f"{secrets.randbelow(10**6):06d}"
+# Every game's PIN (the user's decision, 30 Nov): it and its QR are printed in the slides, so it
+# must never change. It keeps strangers out of a class's game while joining is open; it is not
+# a secret, like the PIN on the projector before.
+GAME_PIN = "169241"
 
 
 def new_player_id():

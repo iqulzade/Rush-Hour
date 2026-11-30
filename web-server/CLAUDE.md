@@ -90,7 +90,13 @@ Lobby -(admin Start)-> Running -(admin Stop)-> Guessing -(30 s deadline)-> Locke
 Any state before Revealed -(admin Discard)-> Discarded -(admin New game)-> Lobby: it ends
 a game without results, e.g. when job-agent is down after Stop and Reveal cannot come.
 
-- Joining: Lobby and Running only, needs the game's 6-digit PIN (carried in the QR).
+- Joining: Lobby and Running only, needs the PIN, carried in the QR. It is the same for every
+  game, `security.GAME_PIN` = 169241: it and its QR are printed in the slides (the user's
+  decision, 30 Nov), so never change it.
+- The phone shows "How the game works" (`#rules` in `static/index.html`) in Lobby and Running,
+  also under a join form; Guessing shows how long the game ran (Stop minus Start, the "Running
+  for" timer as it stood at Stop). The admin page's big timer (`timerView` in
+  `admin/admin-view.js`) counts up while Running, then down to the lock with the game's length.
 - Answers: Guessing only, must reach the server before the deadline (server time).
 - One answer per question per player: DB unique constraint. Integers 0–9999.
 - Score after Locked: Q1 max 1000, Q2 max 2000, minus 10% of the question's max per

@@ -54,6 +54,11 @@ export function formatCountdown(ms) {
   return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
 }
 
+/** Time since a moment, counting up in whole seconds: "1:05". */
+export function formatElapsed(ms) {
+  return formatCountdown(Math.floor(Math.max(0, ms) / 1000) * 1000);
+}
+
 const clockFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
 });

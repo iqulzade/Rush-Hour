@@ -65,6 +65,12 @@
 }
 .hint { max-width: 38rem; min-height: 3em; font-size: var(--text-l); }
 
+/* the big timer: up while Running, down to the lock while Guessing, then the game's length */
+.timer { margin: var(--gap-4) 0 var(--gap-3); }
+.timer .label { margin: 0; color: var(--graphite); }
+.timer .big { margin: 0; font: 700 3.25rem / 1.1 var(--mono); font-variant-numeric: tabular-nums; }
+.timer .note { margin: var(--gap-1) 0 0; }
+
 .actions {
   display: flex;
   flex-wrap: wrap;

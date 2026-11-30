@@ -5,9 +5,9 @@
 // board is what it shows after Reveal: everybody's rank, answers, points and time, read from
 // the public /api/results. While A, B and C are secret no time here shows its seconds.
 
-import { ServerClock, formatCountdown } from "/static/js/clock.js";
+import { ServerClock } from "/static/js/clock.js";
 import { ACTIONS, STEPS, answersLine, askText, checks, clockText, groupPin, hint, nextAction, qrViewBox,
-         resultCells, resultColumns, warnings, windowText } from "./admin-view.js";
+         resultCells, resultColumns, timerView, warnings, windowText } from "./admin-view.js";
 
 const TOKEN_KEY = "rush.admin";
 const NS = "http://www.w3.org/2000/svg";
@@ -204,13 +204,16 @@ function render() {
   second();
 }
 
-/** Every second: the clock in the bar and the time left to answer. */
+/** Every second: the clock in the bar and the big timer (up while Running, then down to the lock). */
 function second() {
   const now = clock.now();
   $("#clock").textContent = clockText(now, status?.state);
-  if (status) {
-    field("deadline").textContent = status.state === "guessing" && status.deadline_us
-      ? `${formatCountdown(status.deadline_us / 1000 - now)} left` : "–";
+  const timer = status ? timerView(status, now) : null;
+  field("timer").hidden = !timer;
+  if (timer) {
+    field("timer-label").textContent = timer.label;
+    field("timer-value").textContent = timer.value;
+    field("timer-note").textContent = timer.note;
   }
 }
 setInterval(second, 1000);

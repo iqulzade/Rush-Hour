@@ -1,6 +1,6 @@
 import { ApiError } from "/static/js/net.js";
-import { secondsAfter } from "/static/js/clock.js";
-import { answerProblem, answeredText, expectedText, formatClockMs, formatElapsed, joinProblem, lateLines,
+import { formatElapsed, secondsAfter } from "/static/js/clock.js";
+import { answerProblem, answeredText, expectedText, formatClockMs, joinProblem, lateLines,
          ordinal, parseAnswer, pickView, readAnswers, said, tidyNickname } from "/static/js/game.js";
 import { GuessPlot, binGuesses, columnOf, summary } from "/static/js/guesses.js";
 import { SecondsGrid, describeList, describeSecond, gridData } from "/static/js/grid.js";

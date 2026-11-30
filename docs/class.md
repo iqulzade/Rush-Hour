@@ -43,11 +43,14 @@ It must end with "All checks passed".
 ## Each game, about 4 minutes
 
 1. **New game.** The page asks first; answer Yes. Use it only if the state shows Revealed or
-   Discarded. A new PIN appears.
+   Discarded. The PIN is always **169 241**, so the QR in the slides works for every game.
 2. **Show on the projector**, a minute or two before you want to start. The stage view shows the QR,
    the PIN, the address and the number of players.
-   - Students scan the QR, or open `rush.baysarb.com` and type the PIN; spaces are fine.
+   - Students scan the QR (on the projector or in the slides), or open `rush.baysarb.com` and type
+     the PIN; spaces are fine.
    - Then they choose a nickname.
+   - Under the form their phones show "How the game works": the jobs, what counts, the questions
+     and the points. It stays there while the game runs.
    - If everyone opens the page in the same second, it can take up to 10 s to load. A minute
      of joining avoids that.
 3. **Close the stage view** with Esc or Close once the class is in. Only now does the admin page
@@ -56,13 +59,15 @@ It must end with "All checks passed".
 5. **Running.** The server counts whole seconds, from the second after Start up to, but not
    including, the second in which you press Stop.
    - Late students can still join.
+   - The big timer under the state counts up ("Running for"), like the one on the phones.
    - Talk about the model; press **Stop** whenever you like (about a minute works well).
 6. **Guessing.** The students have 30 s to answer on their phones.
    - They fill in one or both boxes and press **Send answers** once. An empty box scores 0. With
      the same points, the earlier press ranks first.
    - Right after the press, each phone shows the student's time: the seconds from Stop until the
      answers arrived, to the millisecond ("Your time: 11.123 s after Stop").
-   - "Answers close" shows the time left.
+   - The big timer counts down to the lock ("Answers close in"), with how long the game ran under
+     it. The phones show that length too ("The game ran for 1:02").
    - "Answers" shows how many have answered each question.
    - The game locks by itself at the deadline.
 7. **Locked.** Reveal turns on as soon as the counts are final, normally a few seconds after Stop.
@@ -72,7 +77,7 @@ It must end with "All checks passed".
    (the same as on their phones). Esc closes it. The phones show each student's score, the
    counted seconds, and the same list.
 9. **For another round, back to step 1.** The results stay stored. The phones show the join form
-   again, so the students scan the new QR or type the new PIN.
+   again, with the PIN and the nickname filled in: the students press Join.
 
 ## When something goes wrong
 
@@ -80,7 +85,7 @@ It must end with "All checks passed".
 |---|---|---|
 | Start stays grey: "Start needs the clock offset to 10.13.2.4 ... under 1 ms" | The clock was measured too long ago, or is off by 1 ms or more. | Wait: it is measured every 64 s. If it stays for minutes, the owner checks with `w32tm /stripchart /computer:10.13.2.4 /samples:5`. |
 | Start stays grey: "Start needs job-agent's watermark at most 10 s old" | The cron server's job starts are not arriving. | Wait a minute: job-agent restarts by itself. If Checks says NATS is not connected, the owner checks the service `nats-server`. Before Start, the owner may run `ssh cron rush-status`. |
-| A phone says "That PIN does not match this game" | It holds an old PIN. | Scan the QR on the projector again, or type its PIN. |
+| A phone says "That PIN does not match this game" | The PIN was mistyped. | Type 169 241, or scan the QR on the projector or in the slides. |
 | A phone says "That nickname is taken in this game" | Someone else chose it. | Choose another nickname. |
 | A phone says "Joining is closed: the game has stopped" | Joining is open only in Lobby and Running. | That student joins the next game. |
 | A phone says "Too many tries from your network" | A rate limit that the whole classroom's address shares. | Wait a minute, then try again. It should not happen with one class. |

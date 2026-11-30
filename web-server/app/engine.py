@@ -22,7 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shared"))
 from game_model import q1 as model_q1, q2_expected as model_q2  # noqa: E402
 
 US = 1_000_000
-GUESS_US = 30 * US                           # Guessing lasts 30 s after Stop
+GUESS_US = 30 * US                           # Guessing lasts 30 s after Stop (the phone's rules
+                                             # and Running note say "30 s": static/index.html)
 WARN_US = 6 * US                             # no final counts by Stop + 1 s + 5 s: warn (A and B
                                              # leave gaps of up to 4 s; the heartbeat adds up to 1 s)
 LATE_US = 900_000                            # the admin page warns about a start later than this
@@ -174,7 +175,7 @@ class Game:
         self._deadline = None          # asyncio TimerHandle for the deadline, guess_us after Stop
         self.row = db.current_game()
         if self.row is None:
-            db.new_game(security.new_pin(), self.now_us(), "startup")
+            db.new_game(security.GAME_PIN, self.now_us(), "startup")
             self.row = db.current_game()
 
     @property
@@ -251,7 +252,7 @@ class Game:
             raise GameError(409, f"New game is possible only after Reveal or Discard; "
                                  f"the game is {self.state.title()}")
         now = self.now_us()
-        self.db.new_game(security.new_pin(), now, "admin")
+        self.db.new_game(security.GAME_PIN, now, "admin")          # the same PIN every game
         self.row = self.db.current_game()
         self.hub.publish(("live", "game"), self.public_state())
         log.info("game %s: lobby (admin)", self.game_id)

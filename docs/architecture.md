@@ -42,7 +42,7 @@ Job events move one way, from 10.13.2.4 to 10.13.2.3. SSH from 10.13.2.3 to
 | Authoritative server | Gambetta, client-server games | Phones send inputs; server owns clock, state, score |
 | Zero-trust edge | Cloudflare Tunnel | No inbound ports; only the public site goes out, the admin page stays on the server |
 | Limits on business flows | OWASP API Top 10 2023 (API4, API6) | One answer, hard deadline, rate limits |
-| Session join codes | Kahoot PIN | Fresh 6-digit PIN per game in the QR; joining closes at Stop |
+| Session join codes | Kahoot PIN | One 6-digit PIN for every game (169241, printed in the slides with its QR, the user's decision of 30 Nov); joining closes at Stop |
 
 ## Cron server (10.13.2.4)
 
@@ -167,8 +167,10 @@ with their rank, answers, points and time (the seconds from Stop to their answer
 phones and on the admin page's board for the projector.
 
 On the phone (`static/js/game.js`): the QR link `#game&pin=…` fills in the PIN, which then
-leaves the address bar; a line of stops shows where the game is; Running counts up from
-Start; Guessing shows the countdown to the server's deadline (also in the top bar). Until
+leaves the address bar; a line of stops shows where the game is; in Lobby and Running a
+"How the game works" box gives the rules (the jobs, what counts, the questions, the points,
+the ties; 30 Nov); Running counts up from Start; Guessing shows the countdown to the server's
+deadline (also in the top bar) and how long the game ran, Stop minus Start. Until
 Reveal no screen shows a counted second or the second of Start or Stop (28 Nov), so question
 1 can't be read off: the clocks show hours and minutes only, and the counted seconds come at
 the reveal, from the server's results (`window`: S, E, seconds), so that the page never

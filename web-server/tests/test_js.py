@@ -273,11 +273,17 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
     game = app.state.game
     ready(game)
     pin = game.row["pin"]
+    assert pin == "169241"                                                  # the PIN in the slides
     results_shown = view_is("revealed") + " && !document.querySelector('[data-slot=results]').hidden"
     with serving(app) as url, browser() as page, httpx.Client(base_url=url, headers=AUTH) as admin:
         assert page.open(f"{url}/#game&pin={pin}", cdp.PHONE, f"document.querySelector('#join-pin').value === '{pin}'")
         assert page.evaluate("location.hash") == "#game"                   # the PIN left the address bar
         assert until(page, view_is("join"))
+        assert shown(page, "#rules")                                        # the rules, before joining too
+        rules = text(page, "#rules")
+        for words in ("How the game works", "A every 4 s", "B every 6 s", "C once in every 10 s",
+                      "up to 1000", "minus 200", "Send answers", "30 s"):
+            assert words in rules, (words, rules)
         fill(page, "#join-pin", "000000" if pin != "000000" else "111111")
         fill(page, "#join-nickname", "  Ayla  ")
         click(page, ".join button[type=submit]")
@@ -289,6 +295,8 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         fill(page, "#join-pin", pin)
         click(page, ".join button[type=submit]")
         assert until(page, view_is("lobby")), page.problems()
+        assert shown(page, "#rules")                                        # in Lobby ...
+        assert page.evaluate("document.querySelectorAll('#game .questions').length") == 1   # the questions once
         assert text(page, "[data-view=lobby] [data-slot=nickname]") == "Ayla"
         assert until(page, slot_text_is("players", "^1$"))
         assert [name for _, name, _ in game.db.players(game.game_id)] == ["Ayla"]
@@ -296,6 +304,7 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         ready(game)                                                         # a fresh watermark for Start
         assert admin.post("/api/admin/start").status_code == 200
         assert until(page, view_is("running"))
+        assert shown(page, "#rules")                                        # ... and while Running
         assert re.fullmatch(r"\d\d:\d\d", text(page, "#clock")), text(page, "#clock")   # at once: no second of Start
         assert until(page, slot_text_is("since", r"^\d+:\d\d$"))
         start_s = game.row["start_us"] // US
@@ -311,6 +320,9 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         assert text(page, "#game-said").startswith("Stop was pressed. Answer now")              # and a screen reader hears it
         assert shown(page, "#bar-left")                                     # the time left stays in the bar
         window = game.public_state()["window"]
+        assert not shown(page, "#rules")                                    # the answer boxes, not the rules
+        ran = (game.row["stop_us"] - game.row["start_us"]) // US           # "Running for" as it stood at Stop
+        assert text(page, "[data-view=guessing] [data-slot=ran]") == f"{ran // 60}:{ran % 60:02d}"
         guessing = text(page, "[data-view=guessing]")                      # question 1 not to be read off:
         assert "hidden until the reveal" in guessing
         for second in (window["S"], window["E"] - 1, start_s, game.row["stop_us"] // US):
@@ -353,13 +365,15 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         assert admin.post("/api/admin/new-game").status_code == 200
         assert until(page, view_is("join"))
         assert shown(page, "[data-view=join] [data-slot=again]")
+        assert "the PIN stays the same" in text(page, "[data-view=join] [data-slot=again]")
         assert page.evaluate("document.querySelector('#join-nickname').value") == "Ayla"
-        # The next game's QR, scanned while this page is still open: only the part after "#"
-        # changes, so nothing reloads (the rehearsal of 28 Nov). Its PIN must reach the form.
-        new_pin = admin.get("/api/admin/status").json()["pin"]
-        assert new_pin != pin
-        page.evaluate(f"location.hash = '#game&pin={new_pin}'")
-        assert until(page, f"document.querySelector('#join-pin').value === '{new_pin}'"), \
+        assert admin.get("/api/admin/status").json()["pin"] == pin          # the same PIN: just press Join
+        assert page.evaluate("document.querySelector('#join-pin').value") == pin
+        # The QR scanned again while this page is still open: only the part after "#" changes, so
+        # nothing reloads (the rehearsal of 28 Nov). Its PIN must reach the form, also an emptied one.
+        fill(page, "#join-pin", "")
+        page.evaluate(f"location.hash = '#game&pin={pin}'")
+        assert until(page, f"document.querySelector('#join-pin').value === '{pin}'"), \
             page.evaluate("document.querySelector('#join-pin').value")
         assert page.evaluate("location.hash") == "#game"                   # and it left the address bar
         assert admin.post("/api/admin/discard").status_code == 200
@@ -518,6 +532,7 @@ def test_the_admin_page_runs_a_game_and_shows_the_join_screen(settings):
         assert until(page, "document.querySelector('[data-f=qr-small] path') !== null")
         assert page.evaluate("document.querySelector('[data-f=link]').href") == f"{url}/#game&pin={pin}"
         assert page.evaluate("document.querySelector('[data-act=start]').classList.contains('primary')")
+        assert not shown(page, "[data-f=timer]")                            # no timer in Lobby
 
         assert until(page, "/^\\d\\d:\\d\\d:\\d\\d$/.test(document.querySelector('#clock').textContent)")
         ready(game)
@@ -527,10 +542,15 @@ def test_the_admin_page_runs_a_game_and_shows_the_join_screen(settings):
         # Projected, the page must not show the second of Start or Stop: no seconds while secret.
         assert until(page, "/^\\d\\d:\\d\\d$/.test(document.querySelector('#clock').textContent)")
         assert re.fullmatch(r"Start: done at \d\d:\d\d\.", text(page, "[data-f=action]")), text(page, "[data-f=action]")
-        time.sleep(2.2)                                                     # at least one whole counted second
+        assert until(page, "document.querySelector('[data-f=timer-value]').textContent === '0:01'")   # counting up
+        assert text(page, "[data-f=timer-label]") == "Running for"
+        time.sleep(1.2)                                                     # at least one whole counted second
         click(page, "[data-act=stop]")
         assert until(page, state_is("Guessing"))
-        assert until(page, "/ left$/.test(document.querySelector('[data-f=deadline]').textContent)")
+        assert until(page, "document.querySelector('[data-f=timer-label]').textContent === 'Answers close in'")
+        assert re.fullmatch(r"0:[0-3]\d", text(page, "[data-f=timer-value]")), text(page, "[data-f=timer-value]")
+        ran = (game.row["stop_us"] - game.row["start_us"]) // US
+        assert text(page, "[data-f=timer-note]") == f"The game ran for 0:{ran:02d}."
         assert text(page, "[data-f=window]") == "shown at Reveal"
         assert re.fullmatch(r"Stop: done at \d\d:\d\d\.", text(page, "[data-f=action]")), text(page, "[data-f=action]")
         assert page.evaluate("document.querySelector('[data-f=show-results]').disabled")

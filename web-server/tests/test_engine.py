@@ -189,6 +189,17 @@ def test_a_full_game_moves_through_every_state(game):
     assert game.state == "lobby" and game.game_id == 2
 
 
+def test_every_game_has_the_pin_in_the_slides(game):
+    assert game.row["pin"] == "169241"                 # the first game (made at startup) ...
+    for _ in range(2):
+        ready(game)                                    # a fresh clock offset and watermark for Start
+        run_to(game, "revealed")
+        game.new_game()
+        assert game.row["pin"] == "169241"             # ... and every New game: the QR never changes
+    with pytest.raises(GameError):
+        game.join("000000", "Ayla")                    # it is still checked
+
+
 @pytest.mark.parametrize("state, action", [
     ("lobby", "stop"), ("lobby", "reveal"), ("lobby", "new_game"),
     ("running", "start"), ("running", "reveal"), ("running", "new_game"),

@@ -49,14 +49,14 @@ Don't push unless the user asks.
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
 | 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule left as it is | 63cfd07, 3c4e533 |
-| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 to 6.3 done; 6.4: the runbook, the changes before class, 30 s to answer and answer times to the millisecond done; deploy and rehearsal next | 320ddc5, 8eb2005, fd6854d; see section 3 |
+| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 to 6.3 done; 6.4: the runbook, the changes before class, 30 s to answer, answer times to the millisecond, and the rules, admin timer and fixed PIN done; deploy and rehearsal next | 320ddc5, 8eb2005, fd6854d; see section 3 |
 
 What runs where:
 
-- **rush-app service:** commit 887e05e (the changes before class and 30 s to answer), deployed by
-  the user between 28 and 30 Nov: on 30 Nov the service served that commit's "0:30" page. Its
-  checks after the deploy (`check_online.py`, a test game) were not run yet. Before it, 3c4e533
-  (step 5) was deployed on 28 Nov with all checks passed. The deployed commit is in
+- **rush-app service:** commit 374ebce (the changes before class, 30 s to answer, answer times
+  to the millisecond), deployed by the user on 30 Nov. Its checks after the deploy
+  (`check_online.py`, a test game) were not run yet. Before it, 887e05e (served by 30 Nov), and
+  3c4e533 (step 5) on 28 Nov with all checks passed. The deployed commit is in
   `C:\rush-app\COMMIT`; only administrators can read it, and `web.ps1` prints it. Later commits
   that touch only docs need no deploy.
 - **10.13.2.4:** `cron-server/` as of 320ddc5, deployed by the user on 28 Nov 20:26: job-agent
@@ -68,8 +68,8 @@ What runs where:
 - **Cloudflare:** cache rule `Rush Hour: never cache`; rate rule `Rush Hour flood` (400 requests
   per 10 s per IP). It does not list `/api/schedule` and `/api/starts`, by the user's decision
   (section 3); the expression with them is in `docs/setup.md`, section 4 B.2.
-- **Tests:** `python -m pytest` in `web-server/`: 2611 passed with 30 s to answer, as with the
-  changes before class (2606 with the 6.3 fix). Thirteen of them (`tests/test_js.py`) drive
+- **Tests:** `python -m pytest` in `web-server/`: 2612 passed with the rules, the admin timer
+  and the fixed PIN (2611 with the changes before class, 2606 with the 6.3 fix). Thirteen of them (`tests/test_js.py`) drive
   headless Chrome.
 
 ## 3. What comes next
@@ -259,7 +259,7 @@ Sub-steps:
     - the visible check: a phone and the admin page in the first second after Stop read "0:30",
       "0:30 to answer" and "0:30 left".
   - **Answer times to the millisecond, one per press** (the user's two questions on 30 Nov, after
-    a game on their phone; the plan is the current plan file, section 8):
+    a game on their phone; the plan is `answer-ms-approved.md`, section 8; deployed on 30 Nov):
     - why the phone showed two different "Sent at" clock times: one press sends one
       `/api/answer` per box, and the server stamps each on arrival, a few ms apart. The ranking
       already used only the later stamp;
@@ -269,12 +269,26 @@ Sub-steps:
       stamps and leaves the line out;
     - `answered_s` in `/api/results` is cut to the millisecond, not rounded, the same way; the
       phone's list and the admin board show "12.123 s".
+  - **Rules on the phone, the game's length after Stop, the admin timer, one fixed PIN** (the
+    user's four requests on 30 Nov; the plan is the current plan file, section 8):
+    - "How the game works" (`#rules`) under the view in Lobby and Running, also under a join
+      form: the questions, the jobs A, B, C, what counts, answering, points, ties, the reveal.
+      The lists of questions in the Lobby and Running views went, so each screen shows them once.
+      It doesn't say how to solve them;
+    - Guessing shows "The game ran for 1:02": Stop minus Start, the "Running for" timer as it
+      stood at Stop, for a phone that missed Stop. The second of Start stays hidden;
+    - the admin page's big timer (`timerView`): up while Running, down to the lock with the
+      game's length under it in Guessing, then the game's length. The small "Answers close" line
+      went. `formatElapsed` moved to `static/js/clock.js` for both pages;
+    - every game's PIN is `security.GAME_PIN` = 169241 (the user's choice), from the first New
+      game after the deploy. It and its QR are in the slides: never change it. The QR as a PNG,
+      made with `app/qr.py`: `C:\Users\iqulu5233adm\Desktop\rush-hour-join-qr.png`.
   - **Next:**
-    - the user deploys with `deploy\web.ps1`, before the rehearsal (the runbook allows no changes
-      after it);
+    - the user deploys with `deploy\web.ps1` (Reveal or Discard any game first), then presses New
+      game: the PIN is 169 241. Before the rehearsal: the runbook allows no changes after it;
     - Claude runs `check_online.py --local`, then through Cloudflare, and one test game. These
-      also cover the 30 s deploy, whose checks were not run;
-    - a short check with the user's phone;
+      also cover the two deploys before, whose checks were not run;
+    - a short check with the user's phone: scan the PNG, read the rules, play one game;
     - then the classroom rehearsal with real phones, following the runbook, before 1 Dec.
 
 If a measurement shows a problem, show the numbers and propose; don't change the app on your
@@ -446,8 +460,10 @@ These are not in `CLAUDE.md`, and they stay in force.
   - the changes before class (one Send button, everybody's results, the counted seconds
     hidden): `%USERPROFILE%\.claude\plans\before-class-approved.md`;
   - 30 s to answer: `%USERPROFILE%\.claude\plans\answer-30s-approved.md`;
-  - the current one, answer times to the millisecond and one per press, which carries on the
-    deploy and the checks after it:
+  - answer times to the millisecond, one per press:
+    `%USERPROFILE%\.claude\plans\answer-ms-approved.md`;
+  - the current one, the rules, the game's length, the admin timer and the fixed PIN, which
+    carries on the deploy and the checks after it:
     `%USERPROFILE%\.claude\plans\jolly-humming-quilt-of-bbeefb36-07d7-4702-8d63-6af9446008b1.md`.
 - **The earlier session's transcript:** `bbeefb36-07d7-4702-8d63-6af9446008b1.jsonl` in the same
   projects folder. It is 57 MB, and grep with context is too slow on it: search it with a short

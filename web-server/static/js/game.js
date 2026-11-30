@@ -4,7 +4,7 @@
 // sends a join and two whole numbers; the state, the deadline, the counts and the scores all
 // come from the server.
 
-import { answeredText, formatClock, formatCountdown, secondsAfter } from "./clock.js";
+import { answeredText, formatClock, formatCountdown, formatElapsed, secondsAfter } from "./clock.js";
 import { GuessPlot, binGuesses, summary } from "./guesses.js";
 import { SecondsGrid, describeList, gridData, listOf } from "./grid.js";
 import { ApiError } from "./net.js";
@@ -73,16 +73,11 @@ export function readAnswers(texts, sent = {}) {
   return { send, errors, form: nothing ? "Type at least one answer." : null };
 }
 
-export { answeredText };                         // shared with the admin page's projector list
+export { answeredText, formatElapsed };          // shared with the admin page (clock.js)
 
 /** A time of day with milliseconds, e.g. "15:52:07.412". */
 export function formatClockMs(ms) {
   return `${formatClock(ms)}.${String(Math.floor(ms) % 1000).padStart(3, "0")}`;
-}
-
-/** Time since a moment, counting up in whole seconds: "1:05". */
-export function formatElapsed(ms) {
-  return formatCountdown(Math.floor(Math.max(0, ms) / 1000) * 1000);
 }
 
 /** Question 2's model value, an expected count: "20/9 ≈ 2.22", or "2". */
@@ -125,6 +120,7 @@ export class GameTab {
     this.views = Object.fromEntries([...this.root.querySelectorAll("[data-view]")].map((n) => [n.dataset.view, n]));
     this.steps = [...this.root.querySelectorAll("#route [data-step]")];
     this.barLeft = document.querySelector("#bar-left");
+    this.rules = this.root.querySelector("#rules");
     this.said = this.root.querySelector("#game-said");
     this.state = null;                         // the public state from the server
     this.me = undefined;                       // /api/me: undefined until known, null if not joined
@@ -237,6 +233,7 @@ export class GameTab {
     const view = pickView(state, joined);
     this.root.dataset.joined = String(joined === true);
     for (const [name, node] of Object.entries(this.views)) node.hidden = name !== view;
+    this.rules.hidden = !(state === "lobby" || state === "running");     // also under a join form
     this.renderRoute(state);
     this.awake.set(joined === true && AWAKE.has(state));
     if (this.view && this.view !== "loading" && view !== this.view) this.said.textContent = said(view, joined);
@@ -291,6 +288,10 @@ export class GameTab {
   /** The counted seconds and the exact Start and Stop stay off the screen until the reveal, so
       question 1 cannot simply be read off and worked out (the "Running for" timer stays). */
   fillGuessing() {
+    const st = this.state;                     // "Running for" as it stood at Stop, also for a phone that missed it
+    if (st.start_us && st.stop_us) {
+      this.slot("ran", this.views.guessing).textContent = formatElapsed((st.stop_us - st.start_us) / 1000);
+    }
     const given = this.me?.answers || {};
     for (const q of ["1", "2"]) {
       const box = this.box(q);
@@ -424,10 +425,9 @@ export class GameTab {
     button.textContent = "Joining…";
     try {
       const joined = await this.api.post("/api/join", { pin, nickname });
-      this.storage?.removeItem(PIN_KEY);
+      this.storage?.setItem(PIN_KEY, pin);                 // every game has this PIN: the next join form keeps it
       this.me = { type: "me", joined: true, nickname: joined.nickname, game_id: joined.game_id, current: true, answers: {} };
-      nickInput.value = "";
-      pinInput.value = "";
+      nickInput.value = "";                                // refilled from this.me for the next game
       this.render();
     } catch (err) {
       const problem = joinProblem(err);

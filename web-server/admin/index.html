@@ -49,6 +49,11 @@
         <li data-step="locked">Locked</li>
         <li data-step="revealed">Revealed</li>
       </ol>
+      <div class="timer" data-f="timer" hidden>
+        <p class="label" id="timer-label" data-f="timer-label"></p>
+        <p class="big num" role="timer" aria-labelledby="timer-label" data-f="timer-value"></p>
+        <p class="note" data-f="timer-note"></p>
+      </div>
       <p class="hint" data-f="hint"></p>
       <div class="actions" role="group" aria-label="Game control">
         <button type="button" class="action" data-act="start">Start</button>
@@ -64,7 +69,6 @@
         <dt>Answers</dt><dd><span class="num" data-f="answers-1"></span> to 1 ·
           <span class="num" data-f="answers-2"></span> to 2</dd>
         <dt>Counted</dt><dd class="num" data-f="window"></dd>
-        <dt>Answers close</dt><dd class="num" data-f="deadline">–</dd>
       </dl>
     </section>
 

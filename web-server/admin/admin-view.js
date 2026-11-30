@@ -1,7 +1,7 @@
 // What the admin page shows, worked out from /api/admin/status: the next step, the checks,
 // the warnings, the buttons. No requests here, so the browser tests can try every case.
 
-import { answeredText, formatClock, formatHM } from "/static/js/clock.js";
+import { answeredText, formatClock, formatCountdown, formatElapsed, formatHM } from "/static/js/clock.js";
 
 export const STEPS = ["lobby", "running", "guessing", "locked", "revealed"];
 const SECRET = new Set(["running", "guessing", "locked"]);          // A, B, C secret (rule 4)
@@ -94,6 +94,20 @@ export function windowText(status) {
   if (!status.window) return "after Stop";
   const [S, E] = status.window;
   return E > S ? `${formatClock(S * 1000)} to ${formatClock((E - 1) * 1000)}, ${E - S} s` : "no whole second";
+}
+
+/** The big timer under the state, or null (Lobby, or a game discarded before Stop): up while
+    Running, then down to the lock with the game's length under it, then the game's length. The
+    phones show the same timer and length, so a projected admin page adds nothing to them. */
+export function timerView(status, nowMs) {
+  const { state, start_us: start, stop_us: stop, deadline_us: deadline } = status;
+  if (state === "running" && start) return { label: "Running for", value: formatElapsed(nowMs - start / 1000), note: "" };
+  if (!start || !stop) return null;
+  const ran = formatElapsed((stop - start) / 1000);
+  if (state === "guessing" && deadline) {
+    return { label: "Answers close in", value: formatCountdown(deadline / 1000 - nowMs), note: `The game ran for ${ran}.` };
+  }
+  return ["locked", "revealed", "discarded"].includes(state) ? { label: "The game ran for", value: ran, note: "" } : null;
 }
 
 /** The clock in the bar, and the time a button's move was done: hours and minutes only while
