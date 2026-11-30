@@ -53,10 +53,12 @@ Don't push unless the user asks.
 
 What runs where:
 
-- **rush-app service:** commit 374ebce (the changes before class, 30 s to answer, answer times
-  to the millisecond), deployed by the user on 30 Nov. Its checks after the deploy
-  (`check_online.py`, a test game) were not run yet. Before it, 887e05e (served by 30 Nov), and
-  3c4e533 (step 5) on 28 Nov with all checks passed. The deployed commit is in
+- **rush-app service:** commit ba455a3 (everything of 6.4: the changes before class, 30 s to
+  answer, answer times to the millisecond, the rules, the admin timer, the fixed PIN 169241),
+  deployed by the user on 30 Nov; New game showed 169 241. All checks passed after it:
+  `check_online.py --local` and through Cloudflare (the page and its 33 files as committed),
+  and test game 54 through Cloudflare with 30 players. Before it: 374ebce and 887e05e on 30 Nov,
+  3c4e533 (step 5) on 28 Nov. The deployed commit is in
   `C:\rush-app\COMMIT`; only administrators can read it, and `web.ps1` prints it. Later commits
   that touch only docs need no deploy.
 - **10.13.2.4:** `cron-server/` as of 320ddc5, deployed by the user on 28 Nov 20:26: job-agent
@@ -283,13 +285,19 @@ Sub-steps:
     - every game's PIN is `security.GAME_PIN` = 169241 (the user's choice), from the first New
       game after the deploy. It and its QR are in the slides: never change it. The QR as a PNG,
       made with `app/qr.py`: `C:\Users\iqulu5233adm\Desktop\rush-hour-join-qr.png`.
+  - **Deployed and checked (30 Nov):** the user deployed ba455a3, and New game showed 169 241.
+    - `check_online.py --local` and through Cloudflare: all checks passed. The page and its 33
+      files arrived as committed, nothing was cached, and both streams stayed open 150 s.
+    - Test game 54 through Cloudflare, 30 players: all checks passed.
+      - Q1 log 5 == model 5, equal to a recount from the JOBS stream.
+      - The counts were final 2.2 s after Stop; the deadline came 30 s after Stop.
+      - Nothing about A, B, C reached a public stream or endpoint before Reveal.
+      - All 31 players were listed best first.
+    - These checks also cover 887e05e and 374ebce, deployed before without them.
   - **Next:**
-    - the user deploys with `deploy\web.ps1` (Reveal or Discard any game first), then presses New
-      game: the PIN is 169 241. Before the rehearsal: the runbook allows no changes after it;
-    - Claude runs `check_online.py --local`, then through Cloudflare, and one test game. These
-      also cover the two deploys before, whose checks were not run;
     - a short check with the user's phone: scan the PNG, read the rules, play one game;
-    - then the classroom rehearsal with real phones, following the runbook, before 1 Dec.
+    - then the classroom rehearsal with real phones, following the runbook, before 1 Dec. No
+      changes after it.
 
 If a measurement shows a problem, show the numbers and propose; don't change the app on your
 own. Playwright would be a new dependency: ask first.
