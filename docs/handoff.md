@@ -49,13 +49,16 @@ Don't push unless the user asks.
 | 5.4 Game tab: join, every state, countdown, answers, reveal charts | done | 94447b8 |
 | 5.5 Admin page and stage view with the join QR | done | d8c12be |
 | 5.6 Online: deploy, `check_online.py` for the pages, rehearsal | done; the rate rule left as it is | 63cfd07, 3c4e533 |
-| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 to 6.3 done; 6.4: the runbook, the changes before class and 30 s to answer done; deploy and rehearsal next | 320ddc5, 8eb2005, fd6854d; see section 3 |
+| 6 Tests: 10 games, 60 players, faults, classroom rehearsal | **in progress**: 6.1 to 6.3 done; 6.4: the runbook, the changes before class, 30 s to answer and answer times to the millisecond done; deploy and rehearsal next | 320ddc5, 8eb2005, fd6854d; see section 3 |
 
 What runs where:
 
-- **rush-app service:** commit 3c4e533, everything of step 5, deployed by the user on 28 Nov
-  with all checks passed. The deployed commit is in `C:\rush-app\COMMIT`; only administrators
-  can read it, and `web.ps1` prints it. Later commits that touch only docs need no deploy.
+- **rush-app service:** commit 887e05e (the changes before class and 30 s to answer), deployed by
+  the user between 28 and 30 Nov: on 30 Nov the service served that commit's "0:30" page. Its
+  checks after the deploy (`check_online.py`, a test game) were not run yet. Before it, 3c4e533
+  (step 5) was deployed on 28 Nov with all checks passed. The deployed commit is in
+  `C:\rush-app\COMMIT`; only administrators can read it, and `web.ps1` prints it. Later commits
+  that touch only docs need no deploy.
 - **10.13.2.4:** `cron-server/` as of 320ddc5, deployed by the user on 28 Nov 20:26: job-agent
   and the timers unchanged since 07dbf0f, plus `agent-pause.sh` with its later mode.
   `ssh cron rush-status` lists the sha256 of every deployed file; all 15 matched the repo after
@@ -246,7 +249,8 @@ Sub-steps:
     redrawn at once on each game message. The Live tab's wheel still sweeps its hand with the
     server's second: an analog dial, hard to read to the second.
   - **30 s to answer** (the user's request on 28 Nov, after the changes before class; the plan is
-    the current plan file, section 8):
+    `answer-30s-approved.md`, section 8). The user deployed it: on 30 Nov the service served the
+    "0:30" page.
     - the deadline is Stop + 30 s instead of 60 s (`GUESS_US` in `app/engine.py`);
     - the phone's countdown and its bar, and the admin page's "Answers close", read the deadline
       from the server. Only two placeholders in `static/index.html` said "1:00";
@@ -254,12 +258,24 @@ Sub-steps:
     - a dry run with 30 s set inside the test process found the 3 tests that assumed 60 s;
     - the visible check: a phone and the admin page in the first second after Stop read "0:30",
       "0:30 to answer" and "0:30 left".
+  - **Answer times to the millisecond, one per press** (the user's two questions on 30 Nov, after
+    a game on their phone; the plan is the current plan file, section 8):
+    - why the phone showed two different "Sent at" clock times: one press sends one
+      `/api/answer` per box, and the server stamps each on arrival, a few ms apart. The ranking
+      already used only the later stamp;
+    - now each sent box says "Sent. This answer is final.", and one line gives the press's time
+      as the results will: "Your time: 11.123 s after Stop" (the later stamp, cut to the
+      millisecond by `secondsAfter` in `static/js/clock.js`). After a reload the phone has no
+      stamps and leaves the line out;
+    - `answered_s` in `/api/results` is cut to the millisecond, not rounded, the same way; the
+      phone's list and the admin board show "12.123 s".
   - **Next:**
-    - the user deploys both commits with `deploy\web.ps1`;
-    - Claude runs `check_online.py --local`, then through Cloudflare, and one test game;
+    - the user deploys with `deploy\web.ps1`, before the rehearsal (the runbook allows no changes
+      after it);
+    - Claude runs `check_online.py --local`, then through Cloudflare, and one test game. These
+      also cover the 30 s deploy, whose checks were not run;
     - a short check with the user's phone;
-    - then the classroom rehearsal with real phones, following the runbook, on a day before
-      1 Dec that the user picks.
+    - then the classroom rehearsal with real phones, following the runbook, before 1 Dec.
 
 If a measurement shows a problem, show the numbers and propose; don't change the app on your
 own. Playwright would be a new dependency: ask first.
@@ -429,7 +445,9 @@ These are not in `CLAUDE.md`, and they stay in force.
     (5.6's is recorded in section 3);
   - the changes before class (one Send button, everybody's results, the counted seconds
     hidden): `%USERPROFILE%\.claude\plans\before-class-approved.md`;
-  - the current one, 30 s to answer, which carries on the deploy and the checks after it:
+  - 30 s to answer: `%USERPROFILE%\.claude\plans\answer-30s-approved.md`;
+  - the current one, answer times to the millisecond and one per press, which carries on the
+    deploy and the checks after it:
     `%USERPROFILE%\.claude\plans\jolly-humming-quilt-of-bbeefb36-07d7-4702-8d63-6af9446008b1.md`.
 - **The earlier session's transcript:** `bbeefb36-07d7-4702-8d63-6af9446008b1.jsonl` in the same
   projects folder. It is 57 MB, and grep with context is too slow on it: search it with a short

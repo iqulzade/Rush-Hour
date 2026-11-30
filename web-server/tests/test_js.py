@@ -116,6 +116,21 @@ class PastClock:
         return time.time_ns() // 1000 - self.back_us
 
 
+def press_time(game):
+    """The time of a press, as the phone's line and the results show it: the later stamp of the
+    game's answers (one player in these tests) after Stop, cut to the millisecond."""
+    last = max(t for _, _, _, t in game.db.answers(game.game_id))
+    return f"{(last - game.row['stop_us']) // 1000 / 1000:.3f} s"
+
+
+def time_line(game):
+    return f"Your time: {press_time(game)} after Stop. With the same points, the earlier time ranks first."
+
+
+SENT = "Sent. This answer is final."
+LINE_SHOWN = "document.querySelector('form.answers .form-note').textContent.startsWith('Your time')"
+
+
 def play_in_the_past(app, answers=None):
     """Players join 210 s ago; Start 200 s ago, Stop 130 s ago; they answer 110 s ago; Locked
     60 s ago, revealed now. answers: {nickname: (answer 1, answer 2)}, None for no answer.
@@ -311,8 +326,11 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         assert game.db.answers(game.game_id) == []
         fill(page, "#answer-2", "2")
         click(page, send)                                                   # one press, both answers
-        assert until(page, "['#answer-1-note', '#answer-2-note'].every((s) => document.querySelector(s).textContent.startsWith('Sent at'))")
+        assert until(page, LINE_SHOWN)
+        assert text(page, "#answer-1-note") == SENT and text(page, "#answer-2-note") == SENT   # no clock times
         assert sorted((q, v) for _, q, v, _ in game.db.answers(game.game_id)) == [(1, 5), (2, 2)]
+        assert text(page, "form.answers .form-note") == time_line(game)    # one time: the later stamp, to the ms
+        mine = press_time(game)
         assert not shown(page, send)                                        # once only
         assert until(page, view_is("locked"), timeout=8)
         assert text(page, "[data-slot=mine-1]") == "5" and text(page, "[data-slot=mine-2]") == "2"
@@ -322,7 +340,7 @@ def test_a_player_joins_answers_and_sees_the_reveal(settings):
         assert until(page, results_shown)
         assert text(page, "[data-slot=rank]") == "1st"
         assert "Ayla (you)" in text(page, "table.top")
-        assert re.fullmatch(r"\d+\.\d s", text(page, "table.top tbody tr td:last-child"))   # her time after Stop
+        assert text(page, "table.top tbody tr td:last-child") == mine      # the same time as after her press
         assert text(page, "[data-slot=q1-you]") == "5"
         assert until(page, "/^\\d\\d:\\d\\d:\\d\\d$/.test(document.querySelector('#clock').textContent)")   # seconds again
         revealed = "[data-view=revealed] "                                  # the counted seconds, now shown
@@ -366,7 +384,9 @@ def test_one_press_sends_only_what_is_filled_in_and_enter_in_box_1_moves_on(day_
         assert game.db.answers(game.game_id) == []
         fill(page, "#answer-1", "4")
         click(page, "form.answers button[type=submit]")                    # box 2 left empty
-        assert until(page, "document.querySelector('#answer-1-note').textContent.startsWith('Sent at')")
+        assert until(page, LINE_SHOWN)
+        assert text(page, "#answer-1-note") == SENT
+        assert text(page, "form.answers .form-note") == time_line(game)    # the one answer's stamp
         assert text(page, "#answer-2-note") == "No answer: 0 points."
         assert page.evaluate("document.querySelector('#answer-2').disabled")
         assert not shown(page, "form.answers button[type=submit]")         # final
@@ -377,6 +397,7 @@ def test_one_press_sends_only_what_is_filled_in_and_enter_in_box_1_moves_on(day_
         assert page.open(f"{url}/#game", cdp.PHONE, view_is("guessing") + " && !!document.querySelector('form.answers').offsetParent")
         assert until(page, "document.querySelector('#answer-1').readOnly && document.querySelector('#answer-1').value === '4'")
         assert text(page, "#answer-2-note") == "No answer: 0 points."
+        assert text(page, "form.answers .form-note") == ""                 # the stamp is not known here: no line
         assert not shown(page, "form.answers button[type=submit]")
         assert not page.problems(), page.problems()
 
@@ -407,15 +428,19 @@ def test_an_answer_that_did_not_get_through_goes_with_the_next_press(day_app, se
         fill(page, "#answer-2", "7")
         send = "form.answers button[type=submit]"
         click(page, send)
-        assert until(page, "document.querySelector('#answer-1-note').textContent.startsWith('Sent at')")
+        assert until(page, f"document.querySelector('#answer-1-note').textContent === {SENT!r}")
         assert until(page, "document.querySelector('#answer-2-note').textContent.includes('No connection')")
-        assert text(page, "form.answers .form-note") == "Not everything was sent: press again."
+        assert text(page, "form.answers .form-note") == "Not everything was sent: press again."   # no time yet
         assert shown(page, send) and not page.evaluate(f"document.querySelector({send!r}).disabled")
         assert [(q, v) for _, q, v, _ in game.db.answers(game.game_id)] == [(1, 5)]
         click(page, send)                                                   # only what is left goes
-        assert until(page, "document.querySelector('#answer-2-note').textContent.startsWith('Sent at')")
+        assert until(page, LINE_SHOWN)
+        assert text(page, "#answer-2-note") == SENT
         assert not shown(page, send)                                        # now final
         assert sorted((q, v) for _, q, v, _ in game.db.answers(game.game_id)) == [(1, 5), (2, 7)]
+        stamps = {q: t for _, q, _, t in game.db.answers(game.game_id)}
+        assert stamps[2] > stamps[1]                                        # question 2 went later ...
+        assert text(page, "form.answers .form-note") == time_line(game)    # ... and its stamp is the time
         assert not page.problems(), page.problems()
 
 
@@ -438,7 +463,8 @@ def test_the_reveal_shows_what_the_server_counted_and_scored(day_app, settings):
         assert page.evaluate("document.querySelectorAll('table.top tbody tr').length") == 4
         assert "Ayla (you)" in text(page, "table.top")
         times = page.evaluate("[...document.querySelectorAll('table.top tbody tr td:last-child')].map((c) => c.textContent)")
-        assert times == ["–" if r["answered_s"] is None else f"{r['answered_s']:.1f} s" for r in results["leaderboard"]]
+        assert times == ["–" if r["answered_s"] is None else f"{r['answered_s']:.3f} s" for r in results["leaderboard"]]
+        assert all(re.fullmatch(r"\d+\.\d{3} s", t) for t in times if t != "–"), times   # to the millisecond
         assert "–" in times and any(t.endswith(" s") for t in times)       # Nigar never answered
         assert text(page, "[data-view=revealed] [data-slot=from]") == baku(results["window"]["S"])
         assert page.evaluate("document.querySelectorAll('#guesses-1 .d-you-label').length") == 1
@@ -557,7 +583,7 @@ def test_after_reveal_the_admin_page_shows_everybody_on_the_projector(day_app):
         first = page.evaluate("[...document.querySelector('#board tbody tr').children].map((c) => c.textContent)")
         row = results["leaderboard"][0]
         want = [str(row["rank"]), row["nickname"], str(row["answer1"]), "–" if row["answer2"] is None else str(row["answer2"]),
-                f"{row['total']:,}", f"{row['answered_s']:.1f} s"]
+                f"{row['total']:,}", f"{row['answered_s']:.3f} s"]
         assert first == want, (first, want)
         q1 = results["q1"]
         assert f"Question 1: {q1['log']} (model {q1['model']})" in text(page, "[data-f=board-answers]")

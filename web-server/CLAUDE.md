@@ -98,7 +98,12 @@ a game without results, e.g. when job-agent is down after Stop and Reveal cannot
 - The phone sends both answers with one press of "Send answers" (one `/api/answer` per filled
   box, at once). An empty box scores 0, and the press is final, so a player's time is the press.
   `/api/results` lists every player with `answered_s`, the seconds from Stop to their last
-  answer; the phones and the admin page's board (for the projector) show it.
+  answer, cut to the millisecond (not rounded); the phones and the admin page's board (for the
+  projector) show it. Right after the press the phone shows the same number once, from the
+  stamps `/api/answer` returned ("Your time: 11.123 s after Stop"; `secondsAfter` in
+  `static/js/clock.js`), and no clock time per answer: the two requests are stamped a few ms
+  apart (the user's question, 30 Nov). After a reload the phone no longer has the stamps and
+  leaves the line out.
 - Until Reveal no screen shows a counted second or the second of Start or Stop, so question 1
   can't be read off and worked out (the user's decision, 28 Nov). The phones show no window and
   no "Started at"; the phones' top-bar clock and the admin page's clock and notes show hours and

@@ -431,8 +431,9 @@ class Game:
 
     def results(self):
         """The Reveal results: counts, model, late stamps, timeline, guesses, and every player:
-        rank, answers, points, and `answered_s`, the seconds from Stop to their last answer
-        (None without one; it breaks ties)."""
+        rank, answers, points, and `answered_s`, the seconds from Stop to their last answer (None
+        without one; it breaks ties). It is cut to the millisecond, not rounded (1.234567 s is
+        1.234), as the phone's own line after the press (secondsAfter in static/js/clock.js)."""
         if self.state == "discarded":
             raise GameError(404, "no results: the game was discarded")
         if self.state != "revealed":
@@ -440,7 +441,7 @@ class Game:
         r = json.loads(self.row["results"])
         stop = r["window"]["stop_us"]
         board = [{**{k: row[k] for k in ("rank", "nickname", "answer1", "answer2", "score1", "score2", "total")},
-                  "answered_s": None if row["finished_us"] is None else round((row["finished_us"] - stop) / US, 1)}
+                  "answered_s": None if row["finished_us"] is None else (row["finished_us"] - stop) // 1000 / 1000}
                  for row in r.pop("leaderboard")]
         return {"type": "results", **r, "leaderboard": board}
 

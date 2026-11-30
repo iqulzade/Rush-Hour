@@ -348,7 +348,9 @@ def test_results_list_every_player_with_the_seconds_from_stop_to_their_last_answ
     board = game.results()["leaderboard"]
     assert [row["nickname"] for row in board] == [f"P{i:02d}" for i in range(12)]   # ties: the earlier answer first
     assert [row["rank"] for row in board] == list(range(1, 13))
-    assert [row["answered_s"] for row in board] == [1.2, 2.5, 3.7, 4.9, 6.2, 7.4, 8.6, 9.9, 11.1, 12.3, 13.6, None]
+    times = [row["answered_s"] for row in board]       # cut to the millisecond, not rounded:
+    assert times == [1.234, 2.469, 3.703, 4.938, 6.172, 7.407, 8.641, 9.876, 11.111, 12.345, 13.58, None]
+    assert times[0] != round(1_234_567 / US, 3)        # 1.234567 s is 1.234, not 1.235
 
 
 def store(game, starts):

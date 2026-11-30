@@ -86,8 +86,8 @@ export const tests = [
     eq(answersLine({ q1: { log: 5, model: 5 }, q2: { log: 3, expected: 20 / 9 } }),
        [["Question 1", "5", "model 5"], ["Question 2", "3", "model expects 2.22"]]);
     eq(answersLine({ q1: { log: 4, model: 5 }, q2: { log: 2, expected: 2 } })[1][2], "model expects 2");
-    eq(resultCells({ rank: 3, nickname: "Ayla", answer1: 5, answer2: null, total: 2900, answered_s: 12.4 }),
-       ["3", "Ayla", "5", "–", "2,900", "12.4 s"]);
+    eq(resultCells({ rank: 3, nickname: "Ayla", answer1: 5, answer2: null, total: 2900, answered_s: 12.437 }),
+       ["3", "Ayla", "5", "–", "2,900", "12.437 s"]);
     eq(resultCells({ rank: 31, nickname: "Kamal", answer1: null, answer2: null, total: 0, answered_s: null }),
        ["31", "Kamal", "–", "–", "0", "–"]);
     const rows = Array.from({ length: 33 }, (_, i) => ({ rank: i + 1 }));

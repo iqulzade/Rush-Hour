@@ -68,9 +68,16 @@ export function formatHM(epochMs) {
   return formatClock(epochMs).slice(0, 5);
 }
 
-/** A player's time in the results: the seconds from Stop to their answers, "12.4 s"; "–" without. */
+/** The seconds from fromUs to us (server microseconds), cut to the millisecond: 1.234567 s is
+    1.234. The server cuts the results' times the same way, so a phone's own line and the tables
+    always show the same number. */
+export function secondsAfter(us, fromUs) {
+  return Math.floor((us - fromUs) / 1000) / 1000;
+}
+
+/** A player's time: the seconds from Stop to their answers, "12.123 s"; "–" without. */
 export function answeredText(seconds) {
-  return typeof seconds === "number" ? `${seconds.toFixed(1)} s` : "–";
+  return typeof seconds === "number" ? `${seconds.toFixed(3)} s` : "–";
 }
 
 /** Minute m of a day (0 to 1439) as "HH:MM". */

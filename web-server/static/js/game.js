@@ -4,7 +4,7 @@
 // sends a join and two whole numbers; the state, the deadline, the counts and the scores all
 // come from the server.
 
-import { answeredText, formatClock, formatCountdown } from "./clock.js";
+import { answeredText, formatClock, formatCountdown, secondsAfter } from "./clock.js";
 import { GuessPlot, binGuesses, summary } from "./guesses.js";
 import { SecondsGrid, describeList, gridData, listOf } from "./grid.js";
 import { ApiError } from "./net.js";
@@ -135,6 +135,7 @@ export class GameTab {
     this.closed = false;                       // the deadline has passed for this game's answers
     this.finalized = false;                    // the press was made: the answers are final
     this.sending = false;
+    this.stamps = {};                          // question -> the server's receipt stamp (us) of what this page sent
     this.grid = new SecondsGrid(this.root.querySelector("#grid"), this.root.querySelector("#grid-readout"));
     this.plots = { 1: new GuessPlot(this.root.querySelector("#guesses-1")), 2: new GuessPlot(this.root.querySelector("#guesses-2")) };
     this.views.join.addEventListener("submit", (event) => {
@@ -514,23 +515,31 @@ export class GameTab {
     }
   }
 
+  /** A box whose answer the server holds. receivedUs: the server's stamp, if this page sent it. */
   markSent(box, value, receivedUs) {
     box.dataset.sent = "1";
+    if (receivedUs) this.stamps[box.dataset.q] = receivedUs;
     const input = box.querySelector("input");
     input.value = String(value);
     input.readOnly = true;
-    if (!receivedUs) return this.note(box, "Sent. This answer is final.");
-    const at = document.createElement("time");
-    at.textContent = formatClockMs(receivedUs / 1000);
-    at.dateTime = new Date(receivedUs / 1000).toISOString();
-    this.note(box, ["Sent at ", at, ". This answer is final."]);
+    this.note(box, "Sent. This answer is final.");
+  }
+
+  /** The player's time, one for the press: the later stamp of what was sent, the one that ranks,
+      cut to the millisecond as the results show it. "" if a stamp is not known here (sent before
+      a reload, or from another tab): the results show it then. */
+  timeLine() {
+    const stamps = ["1", "2"].filter((q) => this.box(q).dataset.sent).map((q) => this.stamps[q]);
+    const stop = this.state?.stop_us;
+    if (!stamps.length || !stamps.every(Boolean) || !stop) return "";
+    const seconds = secondsAfter(Math.max(...stamps), stop);
+    return `Your time: ${answeredText(seconds)} after Stop. With the same points, the earlier time ranks first.`;
   }
 
   /** After the press: the answers are final, and an empty box stays without one. */
   finalize() {
     this.finalized = true;
     this.answers.querySelector("button").hidden = true;
-    this.formNote("");
     for (const q of ["1", "2"]) {
       const box = this.box(q);
       if (box.dataset.sent) continue;
@@ -539,10 +548,12 @@ export class GameTab {
       input.disabled = true;
       this.note(box, "No answer: 0 points.");
     }
+    this.formNote(this.timeLine());
   }
 
   resetAnswers() {
     this.finalized = false;
+    this.stamps = {};
     for (const q of ["1", "2"]) {
       const box = this.box(q);
       delete box.dataset.sent;

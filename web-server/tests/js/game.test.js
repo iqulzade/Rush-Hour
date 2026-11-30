@@ -1,4 +1,5 @@
 import { ApiError } from "/static/js/net.js";
+import { secondsAfter } from "/static/js/clock.js";
 import { answerProblem, answeredText, expectedText, formatClockMs, formatElapsed, joinProblem, lateLines,
          ordinal, parseAnswer, pickView, readAnswers, said, tidyNickname } from "/static/js/game.js";
 import { GuessPlot, binGuesses, columnOf, summary } from "/static/js/guesses.js";
@@ -118,9 +119,14 @@ export const tests = [
     eq(readAnswers({ 1: "5", 2: "" }, { 1: true }), { send: [], errors: {}, form: null }, "nothing left: final");
   }],
 
-  ["a player's time: seconds from Stop to their answers", () => {
-    eq([12.4, 0, 3, 59.96].map(answeredText), ["12.4 s", "0.0 s", "3.0 s", "60.0 s"]);
+  ["a player's time: seconds from Stop to their answers, cut to the millisecond", () => {
+    eq([12.123, 0, 3, 29.999].map(answeredText), ["12.123 s", "0.000 s", "3.000 s", "29.999 s"]);
     eq(answeredText(null), "–");
+    const stop = 1_796_000_000_123_456;                 // server microseconds, as on the day
+    eq(secondsAfter(stop + 1_234_567, stop), 1.234, "cut, not rounded: 1.234567 s");
+    eq(secondsAfter(stop + 999, stop), 0, "under a millisecond");
+    eq(secondsAfter(stop + 29_999_999, stop), 29.999);
+    eq(answeredText(secondsAfter(stop + 12_345_000, stop)), "12.345 s", "the phone's line and the tables agree");
   }],
 
   ["a refused answer says why; one already stored is fetched, not retried", () => {

@@ -60,14 +60,17 @@ It must end with "All checks passed".
 6. **Guessing.** The students have 30 s to answer on their phones.
    - They fill in one or both boxes and press **Send answers** once. An empty box scores 0. With
      the same points, the earlier press ranks first.
+   - Right after the press, each phone shows the student's time: the seconds from Stop until the
+     answers arrived, to the millisecond ("Your time: 11.123 s after Stop").
    - "Answers close" shows the time left.
    - "Answers" shows how many have answered each question.
    - The game locks by itself at the deadline.
 7. **Locked.** Reveal turns on as soon as the counts are final, normally a few seconds after Stop.
    Press **Reveal**.
 8. **Revealed.** Press **Show the results on the projector** (under Results). It shows the right
-   answers, then everybody: rank, answers, points, and their time after Stop. Esc closes it. The
-   phones show each student's score, the counted seconds, and the same list.
+   answers, then everybody: rank, answers, points, and their time after Stop, to the millisecond
+   (the same as on their phones). Esc closes it. The phones show each student's score, the
+   counted seconds, and the same list.
 9. **For another round, back to step 1.** The results stay stored. The phones show the join form
    again, so the students scan the new QR or type the new PIN.
 
