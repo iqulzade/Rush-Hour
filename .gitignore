@@ -13,3 +13,5 @@ venv/
 CLAUDE.local.md
 # The user's presentation draft: ideas only, never committed, deleted at the end of the project.
 presentation/
+# Local notes, never published (docs/handoff.local.md: the session handoff).
+*.local.md

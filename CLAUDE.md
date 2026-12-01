@@ -6,9 +6,10 @@ project: the server must prove the model right, to the exact count.
 
 Full design: `docs/architecture.md` (read it before any structural change).
 
-Taking over in a new session or on another account? Read `docs/handoff.md` first: where the
-build stands, what comes next, and the user's rules from the chat. Update it in the commit
-that ends each step.
+Taking over in a new session or on another account? Read `docs/handoff.local.md` first: where
+the build stands, what comes next, and the user's rules from the chat. It is a local file on
+10.13.2.3, git-ignored and never published (the repo goes public on GitHub, 1 Dec). Update it
+at the end of each step.
 
 ## Machines
 
@@ -44,8 +45,9 @@ that ends each step.
 
 ```
 CLAUDE.md                 this file
+README.md, LICENSE        for GitHub visitors; MIT (third-party files: docs/vendor.md)
 docs/architecture.md      the design: patterns, servers, states, rules, build plan
-docs/handoff.md           where the work stands, what is next, how the user works
+docs/handoff.local.md     where the work stands, how the user works (local only, git-ignored)
 docs/class.md             the team's runbook for running the game in class (1 Dec, 11:00)
 web-server/               runs on 10.13.2.3 (Windows)      -> see web-server/CLAUDE.md
 cron-server/              runs on 10.13.2.4 (Linux)         -> see cron-server/CLAUDE.md
@@ -53,6 +55,9 @@ cron-server/              runs on 10.13.2.4 (Linux)         -> see cron-server/C
   install.sh              runs on 10.13.2.4 as deploy, installs and restarts units
   setup-root.sh           one-time setup, run BY A HUMAN as root, never by Claude
   rush-status             read-only status script, installed root-owned by setup
+  show-project-jobs.sh    read-only: prints the 17 project jobs' files (for project-jobs/)
+  project-jobs/           copies of root's files that define the 17 project jobs, for the
+                          record: never deployed (cron.ps1 leaves them out), never edited
 deploy/cron.ps1           copies cron-server/ to 10.13.2.4 and runs install.sh
 deploy/*.ps1 (the rest)   run BY A HUMAN as administrator on 10.13.2.3: time-sync.ps1,
                           lock-nats.ps1, web.ps1 (the app as the service rush-app),
