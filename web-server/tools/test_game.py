@@ -25,7 +25,7 @@ counts must be final within 60 s, and exact.
 With more than one game, a table of them closes the run, with two checks over all of them:
 Q1 log == model in every game, and C hit about a third of its runs.
 
-Needs the app running and web-server/secrets/dev.env: the admin token, and the app
+Needs the app running and web-server/secrets/dev.env (or --secrets FILE): the admin token, and the app
 password for the recount from the stream. It prints no secret. Each game:
   1. a new game; the players join; both public streams are recorded;
   2. Start as soon as it is allowed (clock and watermark), play --seconds, Stop;
@@ -62,7 +62,7 @@ from public_dns import use_public_dns                              # noqa: E402
 from run_app import load_secrets                                   # noqa: E402
 
 US = 1_000_000
-NATS_URL = "nats://10.13.2.3:4222"
+NATS_URL = os.environ.get("NATS_URL", "nats://10.13.2.3:4222")   # the Docker demo: nats://127.0.0.1:4222
 TLS = httpx.create_ssl_context()         # shared: making one per player takes 0.25 s each
 RESTART_LIMIT_S = 10
 PHONE_WAIT_S = 180                       # how long --phones waits for the phones in Lobby
@@ -714,6 +714,8 @@ def main():
                         help="every player behaves like a phone: the page's data and both streams")
     parser.add_argument("--arrive", type=float, default=0, metavar="SECONDS",
                         help="the players arrive over this many seconds, as a class scans the QR")
+    parser.add_argument("--secrets", type=Path, default=WEB / "secrets" / "dev.env", metavar="FILE",
+                        help="the KEY=value file with the admin token and the NATS app password")
     parser.add_argument("--agent-outage", action="store_true",
                         help="a job-agent pause is planned (cron-server/agent-pause.sh SECONDS DELAY)")
     args = parser.parse_args()
@@ -721,7 +723,7 @@ def main():
         parser.error("admin calls carry the token, so they go to this machine only: use --admin-url")
     if args.public_dns:
         use_public_dns(urlsplit(args.url).hostname)
-    load_secrets()
+    load_secrets(args.secrets)
     rep = Report()
     games = [asyncio.run(play(args, os.environ["RUSH_ADMIN_TOKEN"], n, rep)) for n in range(1, args.games + 1)]
     if len(games) > 1:

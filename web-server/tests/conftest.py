@@ -1,5 +1,5 @@
-"""Make shared/ (the models), cron-server/ (job_agent.py), web-server/nats/
-(check_starts.py), web-server/tools/ (check_stream.py) and web-server/ (the app)
+"""Make shared/ (the models), cron-server/ (job_agent.py), docker/ (the cron server's
+stand-in), web-server/nats/ (check_starts.py), web-server/tools/ (check_stream.py) and web-server/ (the app)
 importable in tests, plus shared fixtures."""
 
 import sys
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-for folder in ("shared", "cron-server", "web-server/nats", "web-server/tools", "web-server"):
+for folder in ("shared", "cron-server", "docker", "web-server/nats", "web-server/tools", "web-server"):
     path = str(ROOT / folder)
     if path not in sys.path:
         sys.path.insert(0, path)

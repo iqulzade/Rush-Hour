@@ -11,6 +11,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -20,12 +21,17 @@ from urllib.parse import urlsplit
 BROWSERS = (Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
             Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
             Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
-            Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"))
+            Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+            Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),          # macOS
+            *(Path(p) for p in map(shutil.which, ("google-chrome", "google-chrome-stable",   # Linux
+                                                  "chromium", "chromium-browser")) if p))
 BROWSER = next((p for p in BROWSERS if p.exists()), None)
 QUIET = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
          "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-pings",
          "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--metrics-recording-only",
          "--disable-features=Translate,OptimizationHints,MediaRouter", "--mute-audio", "--hide-scrollbars"]
+if sys.platform.startswith("linux"):     # as root in a container, or where user namespaces are
+    QUIET.append("--no-sandbox")         # locked: it only ever opens our own pages on 127.0.0.1
 PHONE = {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True}
 PROJECTOR = {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False}
 
