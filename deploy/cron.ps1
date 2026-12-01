@@ -11,8 +11,9 @@ $pkg  = Join-Path $env:TEMP 'rush-cron.tgz'
 ssh -o BatchMode=yes cron true
 if ($LASTEXITCODE -ne 0) { throw "ssh cron failed. Run ssh-add, then retry." }
 
-# Package everything except the root-only setup script and local state.
-tar -czf $pkg -C $src --exclude=setup-root.sh --exclude=state .
+# Package everything except the root-only setup script, local state, and project-jobs/ (copies of
+# root's files on 10.13.2.4, kept for the record only).
+tar -czf $pkg -C $src --exclude=setup-root.sh --exclude=state --exclude=project-jobs .
 if ($LASTEXITCODE -ne 0) { throw "tar failed" }
 
 scp -o BatchMode=yes $pkg cron:rush-cron.tgz
