@@ -6,6 +6,10 @@ cron-server/** text eol=lf
 *.timer text eol=lf
 rush-status text eol=lf
 *.ps1 text eol=crlf
+# The Docker demo's files are read in Linux containers: LF, also in a Windows checkout.
+docker/** text eol=lf
+compose.yaml text eol=lf
+.dockerignore text eol=lf
 # Third-party files stay byte for byte as published (web-server/tests/test_vendor.py pins them).
 web-server/static/vendor/** -text
 web-server/static/fonts/** -text
