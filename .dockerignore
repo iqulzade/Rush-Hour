@@ -1,0 +1,17 @@
+# What never goes into the Docker image: secrets, databases, local environments, notes.
+.git
+**/.venv
+**/venv
+**/__pycache__
+**/.pytest_cache
+**/*.env
+**/.env
+web-server/secrets
+web-server/data
+cron-server/state
+**/*.db
+**/*.db-wal
+**/*.db-shm
+presentation
+docs/*.local.md
+.claude

@@ -1,5 +1,7 @@
 # Rush Hour on the Server
 
+[![tests](https://github.com/iqulzade/Rush-Hour/actions/workflows/tests.yml/badge.svg)](https://github.com/iqulzade/Rush-Hour/actions/workflows/tests.yml)
+
 A live classroom game with live graphs for MATH 301 (Team 5). Students use congruences, the gcd
 rule and the Chinese Remainder Theorem to predict how often scheduled jobs on a real server start
 in the same second. The server then scores their guesses against the jobs' logged start times.
@@ -29,6 +31,65 @@ Three jobs run on a Linux server all the time:
 
 Only whole seconds count: from the first full second after Start up to, but not including, the
 second in which Stop is pressed.
+
+## Run it on your computer
+
+You need [Docker](https://docs.docker.com/get-started/get-docker/) (Docker Desktop on Windows or
+macOS) and Git. Then:
+
+```
+git clone https://github.com/iqulzade/Rush-Hour.git
+cd Rush-Hour
+docker compose up --build
+```
+
+The first build takes a few minutes. Then:
+
+1. **Find the admin token** in the log, on the line `Admin page: http://127.0.0.1:8000/admin/
+   token: ...`. Later, `docker compose logs secrets` shows it again.
+2. **Sign in:** open the admin page at http://127.0.0.1:8000/admin/ and paste the token.
+3. **Join as students:** open the student page at http://127.0.0.1:8000 in a few tabs. Chrome's
+   device toolbar (Ctrl+Shift+M) shows it as a phone. Join with PIN **169 241** and a nickname.
+4. **Play:**
+   - On the admin page press **Start**. It turns on once the clock check and the first job
+     starts are in, within a few seconds.
+   - Wait about a minute, then press **Stop**.
+   - Answer in the student tabs within 30 s.
+   - Press **Reveal**.
+
+**Stopping and ports:**
+- Stop with Ctrl+C or `docker compose down`; `docker compose down -v` also erases the games.
+- Port 8000 taken? Set `RUSH_PORT=8080` first (PowerShell: `$env:RUSH_PORT=8080`) and use that
+  port instead.
+- Port 4222 taken, by another NATS? Set `NATS_PORT=4223` the same way, and use it in
+  `NATS_URL` below.
+
+**What runs:**
+- **The real code:**
+  - NATS JetStream with the production users and rights;
+  - the JOBS stream, set up by the same script as on the real server;
+  - the web app itself.
+- **One stand-in, `docker/cron_standin.py`,** for the cron server:
+  - it sends what job-agent would send, at the moments the systemd timers would start A, B, C and
+    the 17 project jobs;
+  - it answers the app's clock check, as chrony does.
+
+**How it differs from the real setup:**
+- **One computer, one clock,** so the clock check passes at once.
+- **Nothing really runs on a cron server:** no systemd, no journal, no job-agent.
+- **No Cloudflare:** only this computer can open the pages, so no phones over Wi-Fi.
+
+**30 simulated players:** with Python 3.12 and `pip install -r web-server/requirements.txt`, one
+full test game checks every rule against the demo:
+
+```
+docker compose cp app:/secrets/rush.env demo.env
+NATS_URL=nats://127.0.0.1:4222 python web-server/tools/test_game.py --url http://127.0.0.1:8000 --secrets demo.env
+```
+
+- **In PowerShell:** run `$env:NATS_URL="nats://127.0.0.1:4222"` first, then the second line
+  without its `NATS_URL=...` part.
+- **`demo.env`** holds the demo's secrets, and git ignores it.
 
 ## The math
 
@@ -100,32 +161,41 @@ The full design is in [docs/architecture.md](docs/architecture.md).
 ## Repository
 
 ```
+compose.yaml          the Docker demo: NATS, the app, and a stand-in for the cron server
+docker/               its image, NATS config, secrets maker, and the cron server's stand-in
 cron-server/          runs on the cron server: the timer units, job-agent, install.sh, rush-status
   project-jobs/       copies of the files that define the 17 project jobs (root's, for the record)
 web-server/           the FastAPI app, the page (static/), the admin page, NATS config, tools, tests
 shared/               the models: game_model.py (the game) and team5_model.py (the 17 jobs)
 deploy/               PowerShell scripts that deploy the two servers
 docs/                 the design, the one-time setup, the class runbook, the third-party files
+.github/workflows/    the tests on GitHub
 ```
 
 ## Tests
 
-On Windows, with Python 3.12 and Google Chrome:
+On Windows, macOS or Linux, with Python 3.12, and Google Chrome or Chromium for the browser
+tests:
 
-```powershell
+```
 cd web-server
 python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python -m pytest
+.venv/bin/pip install -r requirements.txt       # Windows: .venv\Scripts\pip
+.venv/bin/python -m pytest                      # Windows: .venv\Scripts\python
 ```
 
-- **The suite:** 2612 tests, including every API route in every game state for secrecy, the
+- **The suite:** 2644 tests, including every API route in every game state for secrecy, the
   job-agent's journal matching, and the scoring.
 - **In the browser:** 13 tests drive the real pages in headless Chrome through its DevTools
   protocol (`tests/cdp.py`). The JavaScript modules' tests (`tests/js/`) run inside them, so
   Node.js is not needed.
+- **Skipped where they can't run:**
+  - without Chrome, the browser tests;
+  - off Windows, the tests of the Windows folder permissions and of the Git Bash scripts.
+- **On GitHub:** every push runs the tests on Ubuntu and Windows, and plays one full game
+  against the Docker demo (`.github/workflows/tests.yml`).
 
-## Running it
+## Running it on real servers
 
 - **[docs/setup.md](docs/setup.md):** the one-time setup of both servers. That covers the SSH
   key, the cron server (as root), NATS and the Windows services, and Cloudflare.

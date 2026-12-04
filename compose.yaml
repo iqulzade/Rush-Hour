@@ -1,0 +1,95 @@
+# Rush Hour on the Server on one computer:   docker compose up --build
+#
+# The student page is http://127.0.0.1:8000 and the admin page http://127.0.0.1:8000/admin/; the
+# admin token is printed at the start (docker compose logs secrets). Only this computer can reach
+# them. A stand-in plays the cron server (docker/cron_standin.py); the rest is the real code.
+# Stop with Ctrl+C or `docker compose down`; `docker compose down -v` also erases the games.
+# Another port: RUSH_PORT=8080 docker compose up --build
+
+name: rush-hour
+
+x-rush: &rush
+  image: rush-hour-demo
+  pull_policy: never                  # built by the secrets service below
+  volumes:
+    - secrets:/secrets:ro
+
+services:
+  secrets:                            # once: random passwords, admin token and cookie key
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: rush-hour-demo
+    command: ["python", "/rush/docker/make_secrets.py"]
+    environment:
+      RUSH_PORT: "${RUSH_PORT:-8000}"
+    volumes:
+      - secrets:/secrets
+
+  nats:                               # NATS JetStream, the same users and rights as production
+    image: nats:2.11-alpine
+    entrypoint: ["sh", "-c", "set -a && . /secrets/rush.env && set +a && exec nats-server -c /etc/nats/nats.conf"]
+    volumes:
+      - secrets:/secrets:ro
+      - ./docker/nats.conf:/etc/nats/nats.conf:ro
+      - nats-data:/data
+    ports:
+      - "127.0.0.1:${NATS_PORT:-4222}:4222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  stream:                             # once: the JOBS stream, and every user's rights checked
+    <<: *rush
+    entrypoint: ["sh", "-c", "set -a && . /secrets/rush.env && set +a && exec python nats/setup_stream.py"]
+    environment:
+      NATS_URL: "nats://nats:4222"
+    depends_on:
+      nats:
+        condition: service_healthy
+
+  cron:                               # the cron server's stand-in: A, B, C, the 17 jobs, the clock
+    <<: *rush
+    entrypoint: ["sh", "-c", "set -a && . /secrets/rush.env && set +a && exec python /rush/docker/cron_standin.py"]
+    environment:
+      NATS_URL: "nats://nats:4222"
+    depends_on:
+      stream:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  app:                                # the web app, started as the Windows service starts it
+    <<: *rush
+    entrypoint: ["sh", "-c", "set -a && . /secrets/rush.env && set +a && exec python -m app.serve"]
+    environment:
+      NATS_URL: "nats://nats:4222"
+      RUSH_BIND: "0.0.0.0"            # inside the container; the host offers it on 127.0.0.1 only
+      RUSH_DB: "/data/rush.db"
+      RUSH_NTP_HOST: "cron"           # the clock check asks the stand-in, as it asks 10.13.2.4
+    volumes:
+      - secrets:/secrets:ro
+      - app-data:/data
+    ports:
+      - "127.0.0.1:${RUSH_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      stream:
+        condition: service_completed_successfully
+      cron:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  secrets:
+  nats-data:
+  app-data:

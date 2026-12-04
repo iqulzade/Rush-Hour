@@ -65,6 +65,9 @@ deploy/*.ps1 (the rest)   run BY A HUMAN as administrator on 10.13.2.3: time-syn
                           tests, rehearsals and class)
 shared/                   game_model.py (the game's Q1, Q2) and team5_model.py (the
                           report's model of the 17 jobs), used by the web app
+compose.yaml, docker/     the Docker demo on one computer: NATS, the app, and a stand-in for
+                          10.13.2.4 (docker/cron_standin.py); never used by the real servers
+.github/workflows/        CI: the tests on Ubuntu and Windows, one test game against the demo
 ```
 
 ## Game jobs (all systemd user units under `deploy`, `AccuracySec=1us`)
