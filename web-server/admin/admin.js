@@ -264,6 +264,13 @@ for (const { act, label, ask: asks } of ACTIONS) {
 
 // ---- the stage view ------------------------------------------------------------------------
 
+// Leaves full screen, if the page is in it, then runs `next`. While an element is in full
+// screen, Chrome focuses nothing outside it, so the focus has to wait for the exit.
+function leaveFullscreen(next) {
+  if (!document.fullscreenElement) return next();
+  document.exitFullscreen().catch(() => {}).finally(next);
+}
+
 function showStage(on) {
   $("#stage").hidden = !on;
   if (on) {
@@ -271,8 +278,7 @@ function showStage(on) {
     field("close-stage").focus();
     return;
   }
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  field("show-stage").focus();                            // back where the presenter was
+  leaveFullscreen(() => field("show-stage").focus());     // back where the presenter was
 }
 
 field("show-stage").addEventListener("click", () => showStage(true));
@@ -335,8 +341,7 @@ function showBoard(on) {
     field("close-board").focus();
     return;
   }
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  field("show-results").focus();
+  leaveFullscreen(() => field("show-results").focus());
 }
 
 field("show-results").addEventListener("click", () => showBoard(true));

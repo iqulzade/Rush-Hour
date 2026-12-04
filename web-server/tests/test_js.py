@@ -582,7 +582,8 @@ def test_the_admin_page_runs_a_game_and_shows_the_join_screen(settings):
         assert seen == f"127.0.0.1:{url.rsplit(':', 1)[1]} PIN {new_pin[:3]} {new_pin[3:]} 0 players have joined Close"
         page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))")
         assert until(page, "document.querySelector('#stage').hidden")
-        assert page.evaluate("document.activeElement.dataset.f") == "show-stage"     # focus back on its button
+        assert until(page, "document.activeElement.dataset.f === 'show-stage'")     # focus back on its button,
+        # once full screen is left (Chromium on Linux grants it here; headless Chrome on Windows does not)
         assert page.problems() == refused, page.problems()
 
 
@@ -610,7 +611,7 @@ def test_after_reveal_the_admin_page_shows_everybody_on_the_projector(day_app):
         assert page.evaluate("getComputedStyle(document.querySelector('#board .right')).color") == "rgb(192, 0, 0)"   # signal red
         page.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))")
         assert until(page, "document.querySelector('#board').hidden")
-        assert page.evaluate("document.activeElement.dataset.f") == "show-results"   # focus back on its button
+        assert until(page, "document.activeElement.dataset.f === 'show-results'")   # focus back on its button
         assert not page.problems(), page.problems()
 
 

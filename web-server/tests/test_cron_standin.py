@@ -56,7 +56,7 @@ class FakeJetStream:
         self.sent = []
 
     async def publish(self, subject, data, timeout=None, stream=None, headers=None):
-        self.sent.append((subject, json.loads(data), headers))
+        self.sent.append((subject, json.loads(data), headers, time.monotonic()))
         return types.SimpleNamespace(duplicate=False)
 
 
@@ -65,23 +65,25 @@ def test_live_a_and_b_are_stamped_in_their_own_second_and_each_second_has_a_hear
 
     async def run_a_while():
         task = asyncio.create_task(cs.Standin(js, random.Random(3)).run())
-        await asyncio.sleep(6.5)                            # at least one A and one B
+        await asyncio.sleep(8.5)                            # at least one A and one B (every 6 s)
         task.cancel()
 
     asyncio.run(run_a_while())
-    game = [(p, h) for s, p, h in js.sent if s.startswith("jobs.start.game.")]
-    a_b = [p for p, _ in game if p["job"] in ("a", "b")]
+    game = [(p, h, at) for s, p, h, at in js.sent if s.startswith("jobs.start.game.")]
+    a_b = [p for p, _, _ in game if p["job"] in ("a", "b")]
     assert {p["job"] for p in a_b} == {"a", "b"}
     for p in a_b:
         assert p["job"] in cs.game_jobs(p["ts_us"] // US)  # counted in the second it was due
         assert p["ts_us"] % US < 500_000                    # a few ms after it, here under 0.5 s
-    assert all(h == {"Nats-Msg-Id": p["id"]} for p, h in game)
-    newest = 0
-    beats = 0
-    for subject, payload, _ in js.sent:                     # each heartbeat: the newest A, B or C so far
+    assert all(h == {"Nats-Msg-Id": p["id"]} for p, h, _ in game)
+    newest, beats = 0, []
+    for subject, payload, _, at in js.sent:                 # each heartbeat: the newest A, B or C so far
         if subject.startswith("jobs.start.game."):
             newest = max(newest, payload["ts_us"])
         elif subject == "jobs.heartbeat":
-            beats += 1
             assert payload["watermark_us"] == newest
-    assert beats >= 5
+            beats.append(at)
+    # As job-agent: no heartbeat before the first A, B or C (no watermark yet), then one a second.
+    # How many fit in the run depends on the second it starts in: the first A or B can be 4 s away.
+    assert beats and 0 <= beats[0] - game[0][2] < 1.5
+    assert len(beats) >= 2 and all(0.5 < b - a < 1.5 for a, b in zip(beats, beats[1:]))
