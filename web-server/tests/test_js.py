@@ -45,6 +45,10 @@ from app.main import ADMIN, STATIC, create_app
 pytestmark = pytest.mark.skipif(cdp.BROWSER is None, reason="needs Chrome or Edge")
 JS_TESTS = Path(__file__).resolve().parent / "js"
 LIVE_READY = ("document.querySelectorAll('#next-list li').length === 5 && !!document.querySelector('#lanes canvas')")
+LIVE_STATE = ("JSON.stringify({next: document.querySelectorAll('#next-list li').length, "    # what a timeout saw
+              "lanes: !!document.querySelector('#lanes canvas'), conn: document.querySelector('.dot').dataset.conn, "
+              "bridges: document.querySelectorAll('#wheel .bridge').length, "
+              "stamps: document.querySelectorAll('#wheel .stamp').length})")
 
 
 class Files(http.server.SimpleHTTPRequestHandler):
@@ -101,6 +105,19 @@ def browser():
     session = cdp.Session()
     try:
         yield session
+    finally:
+        session.close()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def browser_warmed_up():
+    """A browser's first start on a new machine is slow: on GitHub's new Windows runner the first
+    one took over 30 s to start and the next over 15 s to show a page. One start here, with time
+    to spare, so that the tests' own limits measure the pages, not the machine."""
+    session = cdp.Session(start_timeout=180)
+    try:
+        assert session.open("data:text/html,<p>Warm up</p><canvas></canvas>", cdp.PHONE,
+                            "!!document.querySelector('canvas')", timeout=120)
     finally:
         session.close()
 
@@ -240,7 +257,11 @@ def test_the_live_tab_renders_under_its_csp_as_a_phone_sees_it(day_app):
     q1 = reveal_a_game_played_in_the_past(day_app).results()["q1"]
     assert q1["log"] == q1["model"] > 0                          # model count == log count
     with serving(day_app) as url, browser() as page:
-        assert page.open(f"{url}/", cdp.PHONE, LIVE_READY + " && document.querySelectorAll('#wheel .bridge').length > 0"), page.problems()
+        # The bridges come with the results, the stamps with a second load of the starts: wait for
+        # both. The stamps fade out one minute after the fixture's last start.
+        drawn = ("document.querySelectorAll('#wheel .bridge').length > 0"
+                 " && document.querySelectorAll('#wheel .stamp').length >= 20")
+        assert page.open(f"{url}/", cdp.PHONE, f"{LIVE_READY} && {drawn}"), (page.problems(), page.evaluate(LIVE_STATE))
         assert page.evaluate("document.querySelectorAll('#wheel .stamp').length") >= 20      # A, B, C of the last minute
         assert page.evaluate("document.querySelectorAll('#wheel .bridge').length") == 5     # A and B meet at 6, 18, 30, 42, 54
         assert "Red: the seconds" in page.evaluate("document.getElementById('wheel-caption').textContent")

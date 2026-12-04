@@ -95,13 +95,13 @@ def _port(port_file):
 class Session:
     """One headless Chrome with one page. send() waits for its answer; events are kept."""
 
-    def __init__(self):
+    def __init__(self, start_timeout=30.0):
         self.dir = Path(tempfile.mkdtemp(prefix="cdp-"))
         self.proc = subprocess.Popen([str(BROWSER), *QUIET, "--remote-debugging-port=0",
                                       f"--user-data-dir={self.dir}", "about:blank"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         port_file = self.dir / "DevToolsActivePort"
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + start_timeout
         while (port := _port(port_file)) is None:
             assert time.monotonic() < deadline, "the browser did not start"
             time.sleep(0.1)

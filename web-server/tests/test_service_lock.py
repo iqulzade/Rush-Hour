@@ -65,8 +65,11 @@ Show 'logs not writable'
 @pytest.fixture(scope="module")
 def steps(tmp_path_factory):
     folder = tmp_path_factory.mktemp("lock") / "service"
+    # Without PSModulePath: run from PowerShell 7 (as on GitHub's runners), it leads Windows
+    # PowerShell to 7's own modules, which it can't load (Get-Acl, for one).
+    env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
     done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", SCRIPT],
-                          env={**os.environ, "LOCK_SCRIPT": str(LOCK), "LOCK_DIR": str(folder)},
+                          env={**env, "LOCK_SCRIPT": str(LOCK), "LOCK_DIR": str(folder)},
                           capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stdout + done.stderr
     return {step["step"]: step for step in map(json.loads, done.stdout.splitlines())}
