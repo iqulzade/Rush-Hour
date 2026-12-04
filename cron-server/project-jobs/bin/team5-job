@@ -1,0 +1,15 @@
+#!/bin/sh
+# Team 5 job. The three heavy jobs do real work on the test database "team5";
+# the other jobs only wait 5 s. Every run is logged as job,start,end,exit status.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+cd /
+job="$1"
+start=$(date '+%F %T')
+case "$job" in
+  db-backup)      runuser -u postgres -- pg_dump -Fc team5 > /srv/team5/backup/team5.dump ;;
+  db-maintenance) runuser -u postgres -- vacuumdb --quiet --full --analyze team5 ;;
+  offsite-sync)   rsync -a --bwlimit=10000 /srv/team5/backup/ /srv/team5/offsite/ ;;
+  *)              sleep 5 ;;
+esac
+status=$?
+echo "$job,$start,$(date '+%F %T'),$status" >> /var/log/team5-runs.csv

@@ -1,0 +1,533 @@
+#!/usr/bin/env python3
+"""
+team5-collect, version 2.1: export the scheduling data for the MATH 301 Team 5 project.
+
+It reads the server's own system log (the systemd journal) and writes one folder of
+readable files to ~/data/export-<date>_<time>/. Every export holds ALL data since the
+experiment start, so the newest export is always complete; older ones are backups.
+
+Usage:
+  team5-collect "2026-10-17 17:08:41"   first run: sets the experiment start time
+  team5-collect                         later runs: reuses the saved start time
+
+Run it as your normal user, not with sudo. It uses only Python's standard library.
+"""
+
+import csv
+import json
+import re
+import shutil
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+from pathlib import Path
+
+DATA_DIR = Path.home() / "data"
+START_FILE = DATA_DIR / "start-time.txt"
+CRON_DIR = Path("/etc/cron.d")
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+AFTER_BOOT = timedelta(minutes=10)      # timer runs this soon after a boot are marked
+STAMP = "%Y-%m-%d %H:%M:%S"
+
+# systemd message IDs (from sd-messages.h); the message text is checked as a fallback
+MSG_STARTING = "7d4958e842da4a758f6c1cdc7b36dcc5"
+MSG_STARTED = "39f53479d3a045ac8e11786248231fbf"    # logged as "Started ..." or "Finished ..."
+MSG_FAILED = "be02cf6855d2428ba40df7e9d022f03d"
+MSG_SKIPPED = "0e4284a0caca4bfc81c0bb6786972673"
+
+CMD_RE = re.compile(r"^\((?P<user>[^)]*)\) CMD \((?P<cmd>.*)\)\s*$")
+BOOT_RE = re.compile(r"^\s*(-?\d+)\s+([0-9a-f]{32})\s.*?(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)"
+                     r".*?(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+
+
+# ----------------------------------------------------------------- small helpers
+
+def run(cmd):
+    """Run a command and return its output ('' if the command is missing)."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True).stdout
+    except FileNotFoundError:
+        return ""
+
+
+def journal(args):
+    """Yield journal entries (dicts) one at a time, so memory use stays small."""
+    cmd = ["journalctl", "--no-pager", "-o", "json", *args]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True) as proc:
+        for line in proc.stdout:
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+
+def text(value):
+    """Journal fields are strings, or lists of bytes when the text is not UTF-8."""
+    if isinstance(value, list):
+        return bytes(value).decode("utf-8", "replace")
+    return value or ""
+
+
+def when(entry):
+    return datetime.fromtimestamp(int(entry["__REALTIME_TIMESTAMP"]) / 1e6)
+
+
+def day(t):
+    return f"{WEEKDAYS[t.weekday()]} {t:%Y-%m-%d}"
+
+
+def human(seconds):
+    """3725 -> '1 h 2 min', 90 -> '1 min 30 s'."""
+    seconds = int(round(seconds))
+    d, rest = divmod(seconds, 86400)
+    h, rest = divmod(rest, 3600)
+    m, s = divmod(rest, 60)
+    parts = [f"{d} d" if d else "", f"{h} h" if h else "", f"{m} min" if m else ""]
+    if not (d or h):
+        parts.append(f"{s} s" if s or not m else "")
+    return " ".join(p for p in parts if p) or "0 s"
+
+
+def write(path, lines):
+    path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+
+
+# ------------------------------------------------------------------- start time
+
+def start_time():
+    if len(sys.argv) > 1:
+        if sys.argv[1] in ("-h", "--help"):
+            print(__doc__)
+            sys.exit(0)
+        value = sys.argv[1].strip()
+        for fmt in (STAMP, "%Y-%m-%d %H:%M"):
+            try:
+                datetime.strptime(value, fmt)
+                break
+            except ValueError:
+                pass
+        else:
+            sys.exit('The start time must look like "2026-10-17 17:08:41".')
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        START_FILE.write_text(value + "\n")
+        return value
+    if START_FILE.exists():
+        return START_FILE.read_text().strip()
+    sys.exit('First run: give the experiment start time, for example\n'
+             '  team5-collect "2026-10-17 17:08:41"\n'
+             'Use the time saved in ~/data/jobs-added.txt.')
+
+
+# ------------------------------------------------------------------- cron starts
+
+def cron_job(cmd):
+    """Turn a cron command into a short job name and say where it comes from."""
+    m = re.search(r"team5-job\s+(\S+)", cmd)
+    if m:
+        return m.group(1), "team cron"
+    m = re.search(r"/etc/cron\.(hourly|daily|weekly|monthly)\b", cmd)
+    if m:
+        return "cron." + m.group(1), "ubuntu cron"
+    paths = re.findall(r"/[\w./-]+", cmd)
+    return (paths[-1].rstrip("/").rsplit("/", 1)[-1] if paths else cmd.split()[0]), "ubuntu cron"
+
+
+def cron_starts(since):
+    starts = []
+    for e in journal(["-t", "CRON", "--since", since, "--output-fields=MESSAGE,_BOOT_ID"]):
+        m = CMD_RE.match(text(e.get("MESSAGE")))
+        if m:
+            job, source = cron_job(m.group("cmd"))
+            starts.append({"time": when(e), "job": job, "source": source,
+                           "details": m.group("cmd"), "note": ""})
+    return starts
+
+
+# ------------------------------------------------------------------------ timers
+
+def timer_settings():
+    """Read every loaded systemd timer and its settings."""
+    names = [line.split()[0] for line in
+             run(["systemctl", "list-units", "--type=timer", "--all", "--no-legend",
+                  "--plain"]).splitlines() if line.split() and line.split()[0].endswith(".timer")]
+    if not names:
+        return [], ""
+    props = ("Id,Unit,TimersCalendar,TimersMonotonic,RandomizedDelayUSec,FixedRandomDelay,"
+             "AccuracyUSec,Persistent,LastTriggerUSec,NextElapseUSecRealtime")
+    raw = run(["systemctl", "show", f"--property={props}", *names])
+    timers = []
+    for block in raw.strip().split("\n\n"):
+        props_ = defaultdict(list)
+        for line in block.splitlines():
+            key, _, value = line.partition("=")
+            props_[key].append(value)
+        if props_.get("Id"):
+            timers.append(props_)
+    return timers, raw
+
+
+def rules(values):
+    """'{ OnCalendar=*-*-* 06,18:00:00 ; next_elapse=... }' -> 'OnCalendar=*-*-* 06,18:00:00'"""
+    out = []
+    for v in values:
+        m = re.search(r"\{\s*(\w+)=(.*?)\s*;", v)
+        if m and m.group(1) == "OnCalendar":
+            out.append(m.group(2))
+        elif m:
+            out.append(f"{m.group(1).replace('USec', 'Sec')}={m.group(2)}")
+        elif v.strip():
+            out.append(v.strip())
+    return "; ".join(out) or "-"
+
+
+def one(props, key, default="-"):
+    value = (props.get(key) or [""])[0].strip()
+    return value if value and value != "[not set]" else default
+
+
+def delay(props):
+    value = one(props, "RandomizedDelayUSec")
+    return "none" if value in ("0", "-") else value
+
+
+def timer_runs(since, services):
+    """Every start of a timer-started service, paired with how it ended."""
+    if not services:
+        return []
+    args = ["--since", since, "--output-fields=MESSAGE,MESSAGE_ID,UNIT,_PID,_BOOT_ID"]
+    for s in sorted(services):
+        args += ["-u", s]
+    runs, open_runs = [], {}
+    for e in journal(args):
+        unit = e.get("UNIT", "")
+        if e.get("_PID") != "1" or unit not in services:
+            continue
+        msg, mid = text(e.get("MESSAGE")), e.get("MESSAGE_ID", "")
+        if mid == MSG_STARTING or msg.startswith("Starting "):
+            r = {"unit": unit, "start": when(e), "boot": e.get("_BOOT_ID", ""),
+                 "end": None, "result": "no end logged"}
+            runs.append(r)
+            open_runs[unit] = r
+            continue
+        if mid == MSG_FAILED or msg.startswith("Failed"):
+            result = "failed"
+        elif mid == MSG_SKIPPED or "Skipped" in msg or "Condition check resulted" in msg:
+            result = "skipped"
+        elif mid == MSG_STARTED or msg.startswith(("Finished ", "Started ")):
+            result = "finished"
+        else:
+            continue
+        r = open_runs.pop(unit, None)
+        if r:
+            r["end"], r["result"] = when(e), result
+    return runs
+
+
+# ------------------------------------------------------------------------- boots
+
+def boots():
+    raw = run(["journalctl", "--no-pager", "--list-boots"])
+    rows = []
+    for line in raw.splitlines():
+        m = BOOT_RE.match(line)
+        if m:
+            rows.append({"idx": int(m.group(1)), "id": m.group(2),
+                         "first": datetime.strptime(m.group(3), STAMP),
+                         "last": datetime.strptime(m.group(4), STAMP)})
+    rows.sort(key=lambda r: r["first"])
+    return rows, raw
+
+
+# ---------------------------------------------------------------- output files
+
+def write_starts_csv(path, starts):
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["date", "time", "weekday", "job", "source", "details", "note"])
+        for s in starts:
+            t = s["time"]
+            w.writerow([f"{t:%Y-%m-%d}", f"{t:%H:%M:%S}", WEEKDAYS[t.weekday()],
+                        s["job"], s["source"], s["details"], s["note"]])
+
+
+TAG = {"team cron": "team", "ubuntu cron": "ubuntu", "ubuntu timer": "timer"}
+
+
+def write_same_minute(path, starts, window):
+    by_minute = defaultdict(list)
+    for s in starts:
+        if "skipped" not in s["note"]:
+            by_minute[s["time"].replace(second=0, microsecond=0)].append(s)
+    groups = [(m, sorted(v, key=lambda s: s["job"])) for m, v in sorted(by_minute.items())
+              if len({s["job"] for s in v}) >= 2]
+    lines = ["Minutes in which two or more jobs started (measured on the server)",
+             f"Data window: {window}",
+             f"Minutes found: {len(groups)}",
+             "Tags: [team] = /etc/cron.d/team5, [ubuntu] = Ubuntu's cron lines, "
+             "[timer] = Ubuntu's systemd timers",
+             "Runs skipped by their own check are left out here (they are in starts.csv).", ""]
+    for minute, group in groups:
+        names = ", ".join(f"{s['job']} [{TAG[s['source']]}{', ' + s['note'] if s['note'] else ''}]"
+                          for s in group)
+        lines.append(f"{day(minute)} {minute:%H:%M}   {len(group)} jobs: {names}")
+    write(path, lines)
+    return len(groups)
+
+
+def summarize(values, limit, fmt):
+    """Counter -> 'a (3), b (2)' when short, else a range."""
+    if len(values) <= limit:
+        return ", ".join(f"{fmt(k)} ({n})" for k, n in sorted(values.items()))
+    return f"{len(values)} different values, from {fmt(min(values))} to {fmt(max(values))}"
+
+
+def write_job_summary(path, starts, window):
+    jobs = defaultdict(list)
+    for s in starts:
+        jobs[(s["source"], s["job"])].append(s["time"])
+    lines = ["One block per job: how often it started, at which clock times, and the",
+             "gaps between consecutive starts. A gap that spans a period when the server",
+             "was off (see downtime.txt) is longer than usual.",
+             f"Data window: {window}", ""]
+    for (source, job), times in sorted(jobs.items()):
+        times.sort()
+        clock = Counter(f"{t:%H:%M}" for t in times)
+        weekdays = Counter(t.weekday() for t in times)
+        minutes = [t.replace(second=0, microsecond=0) for t in times]   # compare start minutes
+        gaps = Counter(int((b - a).total_seconds() // 60) for a, b in zip(minutes, minutes[1:]))
+        lines += [f"{job}   ({source})",
+                  f"  starts:      {len(times)}   first {day(times[0])} {times[0]:%H:%M}"
+                  f"   last {day(times[-1])} {times[-1]:%H:%M}",
+                  f"  clock times: {summarize(clock, 12, str)}",
+                  "  weekdays:    " + ", ".join(f"{WEEKDAYS[d]} {n}"
+                                                for d, n in sorted(weekdays.items())),
+                  "  gaps:        " + (summarize(gaps, 6, lambda m: human(m * 60))
+                                       if gaps else "only one start so far"), ""]
+    write(path, lines)
+
+
+def run_text(r):
+    """One timer run as '06:41:07 (12 s)' or '10:04:50 (2 s, after boot)'."""
+    took = human((r["end"] - r["start"]).total_seconds()) if r["end"] else "?"
+    flags = [] if r["result"] == "finished" else [r["result"]]
+    if r.get("after_boot"):
+        flags.append("after boot")
+    return f"{r['start']:%H:%M:%S} ({took}{', ' + ', '.join(flags) if flags else ''})"
+
+
+def write_timer_runs(path, runs, service_timer, settings, window):
+    lines = ["Ubuntu's systemd timers: every run, day by day (local time).",
+             "Each run shows its start time and how long it took. 'after boot' = it ran",
+             "because the server had just started (catch-up or start-up rule).",
+             f"Data window: {window}", ""]
+    by_unit = defaultdict(list)
+    for r in runs:
+        by_unit[r["unit"]].append(r)
+    for unit in sorted(service_timer):
+        timer = service_timer[unit]
+        p = settings.get(timer, {})
+        lines.append(f"{unit}   started by {timer}")
+        lines.append(f"  schedule: {rules(p.get('TimersCalendar', []))}"
+                     f"   after boot / last run: {rules(p.get('TimersMonotonic', []))}"
+                     f"   random delay: {delay(p)}")
+        if not by_unit.get(unit):
+            lines += ["  no runs in the data window", ""]
+            continue
+        per_day = defaultdict(list)
+        for r in sorted(by_unit[unit], key=lambda r: r["start"]):
+            per_day[day(r["start"])].append(r)
+        for d in sorted(per_day, key=lambda d: d.split()[1]):
+            items = per_day[d]
+            if len(items) > 8:      # frequent timers: one summary line per day
+                results = Counter(r["result"] for r in items)
+                lines.append(f"  {d}   {len(items)} runs from {items[0]['start']:%H:%M:%S} to "
+                             f"{items[-1]['start']:%H:%M:%S} ("
+                             + ", ".join(f"{n} {k}" for k, n in results.items()) + ")")
+            else:
+                lines.append(f"  {d}   " + "   ".join(run_text(r) for r in items))
+        lines.append("")
+    write(path, lines)
+
+
+def write_timers(path, timers):
+    rows = [("TIMER", "CALENDAR SCHEDULE", "AFTER BOOT / LAST RUN", "RANDOM DELAY",
+             "FIXED RANDOM")]
+    for p in timers:
+        rows.append((one(p, "Id"), rules(p.get("TimersCalendar", [])),
+                     rules(p.get("TimersMonotonic", [])), delay(p), one(p, "FixedRandomDelay")))
+    width = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    lines = ["Settings of every systemd timer on the server at export time.",
+             "Overview first, then the details of each timer.", ""]
+    lines += ["  ".join(c.ljust(width[i]) for i, c in enumerate(r)).rstrip() for r in rows]
+    lines.append("")
+    for p in timers:
+        lines += [f"{one(p, 'Id')}  ->  starts {one(p, 'Unit')}",
+                  f"  calendar schedule (OnCalendar):        {rules(p.get('TimersCalendar', []))}",
+                  f"  relative to boot / last run:           {rules(p.get('TimersMonotonic', []))}",
+                  f"  random delay (RandomizedDelaySec):     {delay(p)}"
+                  f"   same delay every time (FixedRandomDelay): {one(p, 'FixedRandomDelay')}",
+                  f"  accuracy window (AccuracySec):         {one(p, 'AccuracyUSec')}",
+                  f"  runs late after downtime (Persistent): {one(p, 'Persistent')}",
+                  f"  last run: {one(p, 'LastTriggerUSec')}"
+                  f"   next run: {one(p, 'NextElapseUSecRealtime')}", ""]
+    write(path, lines)
+
+
+def write_downtime(path, boot_rows, since_dt):
+    lines = ["Boots of the server, from its log (local time).", "",
+             "  boot   first log entry       last log entry"]
+    for b in boot_rows:
+        lines.append(f"  {b['idx']:>4}   {b['first']:{STAMP}}   {b['last']:{STAMP}}")
+    lines += ["", "Periods with no log between two boots (server off or restarting).",
+              "Jobs due in these periods did not run; leave them out of comparisons.", ""]
+    gaps = [(a["last"], b["first"]) for a, b in zip(boot_rows, boot_rows[1:])]
+    if not gaps:
+        lines.append("  none")
+    for off, on in gaps:
+        inside = "inside the data window" if on > since_dt else "before the data window"
+        lines.append(f"  {off:{STAMP}}  ->  {on:{STAMP}}   "
+                     f"({human((on - off).total_seconds())}, {inside})")
+    write(path, lines)
+
+
+def write_clock(path, now):
+    info = dict(line.partition("=")[::2] for line in run(["timedatectl", "show"]).splitlines())
+    lines = [f"Clock check at {day(now)} {now:%H:%M:%S}",
+             f"  time zone:                           {info.get('Timezone', '?')}",
+             f"  automatic time sync (NTP) turned on: {info.get('NTP', '?')}",
+             f"  clock synchronized right now:        {info.get('NTPSynchronized', '?')}", ""]
+    tracking = run(["chronyc", "tracking"]) if shutil.which("chronyc") else ""
+    if tracking:
+        lines.append("chrony report ('System time' = how far the clock is from internet time):")
+        lines += ["  " + line for line in tracking.splitlines()]
+    write(path, lines)
+
+
+README = """\
+Team 5 scheduling data
+Exported: {now}
+Data window: {window}
+Job starts found: {n_starts}   Minutes with 2 or more starts: {n_groups}
+
+Every file below was built from the server's own system log (the journal).
+The original lines are kept in raw/, so every table can be checked by hand.
+
+starts.csv       The main data set: one row per job start, in time order.
+                 Columns: date, time, weekday, job, source, details, note.
+                 source = "team cron"    our jobs in /etc/cron.d/team5
+                          "ubuntu cron"  Ubuntu's lines in /etc/crontab and /etc/cron.d
+                          "ubuntu timer" Ubuntu's systemd timers
+                 note   = "after boot" when a timer ran because the server had just
+                          started; "skipped" when the job's own check stopped it.
+                 Used for: comparing real start times with your predictions (D5, final).
+
+same-minute.txt  Every minute in which two or more jobs started: the meetings that
+                 really happened. Compare them with the meetings your model predicts.
+
+job-summary.txt  One block per job: number of starts, the clock times it started at,
+                 the weekdays, and the gaps between consecutive starts. A job that fits
+                 t = a (mod p) shows one gap value; random timers show many.
+                 Used for: checking which jobs are truly periodic (D3, D5).
+
+timer-runs.txt   Ubuntu's systemd timers day by day: each start time and how long the
+                 job took. Random-delay timers start at a different time every day.
+                 Used for: the cron-vs-random-timer point from the D2 feedback.
+
+timers.txt       The settings of every systemd timer: calendar schedule, start-after-
+                 boot rules, random delay, accuracy, catch-up after downtime.
+                 Used for: sorting Ubuntu's jobs into fixed / random / boot-relative (D3).
+
+downtime.txt     When the server was running and any periods it was off.
+                 Used for: leaving those periods out of comparisons (Limitations).
+
+clock.txt        Time zone and whether the clock was synchronized with internet time.
+                 Used for: showing the measured times can be trusted (Verification).
+
+schedule/        Copies of /etc/cron.d/team5, /etc/crontab and the other cron files
+                 in force at export time.
+
+raw/             Unprocessed log lines and command outputs used to build the files above.
+
+Notes
+- Each export holds all data since the start time, so the newest export is complete.
+- To start a new data window (for example after you change /etc/cron.d/team5), run
+  team5-collect with a new start time. Old exports stay as they are.
+- Timer runs stopped by their own check (for example sysstat when its collection is
+  turned off) are marked "skipped" in starts.csv and left out of same-minute.txt.
+- Ubuntu's cron.daily and cron.weekly lines and the e2scrub_all lines start on time,
+  but on systemd systems most of their scripts exit at once. They count as starts here;
+  decide in your report whether to keep them in the model.
+- A gap in job-summary.txt that spans a period when the server was off is longer than
+  usual; check downtime.txt before treating it as a real schedule gap.
+"""
+
+
+# -------------------------------------------------------------------------- main
+
+def main():
+    since = start_time()
+    now = datetime.now().replace(microsecond=0)
+    since_dt = datetime.strptime(since if since.count(":") == 2 else since + ":00", STAMP)
+    window = f"{since_dt:{STAMP}}  to  {now:{STAMP}}"
+    out = DATA_DIR / f"export-{now:%Y-%m-%d_%H%M}"
+    (out / "raw").mkdir(parents=True, exist_ok=True)
+    (out / "schedule").mkdir(exist_ok=True)
+
+    # Job starts from cron and from systemd timers
+    starts = cron_starts(since)
+    timers, raw_show = timer_settings()
+    settings = {one(p, "Id"): p for p in timers}
+    service_timer = {one(p, "Unit"): one(p, "Id") for p in timers if one(p, "Unit") != "-"}
+    runs = timer_runs(since, set(service_timer))
+    boot_rows, raw_boots = boots()
+    boot_first = {b["id"]: b["first"] for b in boot_rows}
+    for r in runs:
+        first = boot_first.get(r["boot"])
+        r["after_boot"] = bool(first and r["start"] - first < AFTER_BOOT)
+        notes = [n for n in (("after boot" if r["after_boot"] else ""),
+                             ("skipped" if r["result"] == "skipped" else "")) if n]
+        starts.append({"time": r["start"], "job": r["unit"].removesuffix(".service"),
+                       "source": "ubuntu timer",
+                       "details": f"{r['unit']} (from {service_timer[r['unit']]})",
+                       "note": "; ".join(notes)})
+    starts.sort(key=lambda s: s["time"])
+
+    # Readable files
+    write_starts_csv(out / "starts.csv", starts)
+    n_groups = write_same_minute(out / "same-minute.txt", starts, window)
+    write_job_summary(out / "job-summary.txt", starts, window)
+    write_timer_runs(out / "timer-runs.txt", runs, service_timer, settings, window)
+    write_timers(out / "timers.txt", timers)
+    write_downtime(out / "downtime.txt", boot_rows, since_dt)
+    write_clock(out / "clock.txt", now)
+    (out / "README.txt").write_text(README.format(
+        now=f"{day(now)} {now:%H:%M:%S}", window=window,
+        n_starts=len(starts), n_groups=n_groups), encoding="utf-8")
+
+    # Schedule copies and raw material
+    for f in [Path("/etc/crontab"), *sorted(CRON_DIR.glob("*"))]:
+        if f.is_file() and not f.name.startswith("."):
+            name = "etc-crontab.txt" if f.name == "crontab" else f"cron.d-{f.name}.txt"
+            shutil.copy(f, out / "schedule" / name)
+    cron_raw = run(["journalctl", "--no-pager", "-t", "CRON", "--since", since, "-o", "short-iso"])
+    write(out / "raw" / "cron-log.txt", [l for l in cron_raw.splitlines() if " CMD (" in l])
+    if service_timer:
+        timer_raw = run(["journalctl", "--no-pager", "--since", since, "-o", "short-iso",
+                         *[a for s in sorted(service_timer) for a in ("-u", s)]])
+        write(out / "raw" / "timer-log.txt", timer_raw.splitlines())
+    write(out / "raw" / "list-boots.txt", raw_boots.splitlines())
+    write(out / "raw" / "systemctl-show-timers.txt", raw_show.splitlines())
+    write(out / "raw" / "timedatectl.txt", run(["timedatectl", "show"]).splitlines())
+
+    print(f"Export written to {out}")
+    print(f"  {len(starts)} job starts, {n_groups} minutes with 2 or more starts")
+    if not any(s["source"] != "ubuntu timer" for s in starts):
+        print("  Warning: no cron starts found. If your user cannot read the system log,")
+        print("  run: sudo usermod -aG adm $USER   then log out and back in.")
+    print("Copy it to your laptop with:  scp -r YOURUSER@SERVER_IP:data .")
+
+
+if __name__ == "__main__":
+    main()

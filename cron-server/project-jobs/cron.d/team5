@@ -1,0 +1,9 @@
+# Team 5 jobs: new schedule from Q4 (d = 30)
+*/5 * * * *         root /usr/local/bin/team5-job health-check
+0 2 * * *           root /usr/local/bin/team5-job db-backup
+30 1 * * 0          root /usr/local/bin/team5-job db-maintenance
+30 2,8,14,20 * * *  root /usr/local/bin/team5-job offsite-sync
+43 0,12 * * *       root /usr/local/bin/team5-job cert-renew
+0 */8 * * *         root /usr/local/bin/team5-job shift-report
+0 8 * * 1           root /usr/local/bin/team5-job weekly-report
+0 */5 * * *         root /usr/local/bin/team5-job five-hour-test

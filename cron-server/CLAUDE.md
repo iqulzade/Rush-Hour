@@ -7,7 +7,7 @@ stays lean: only the game timers, job-agent and chrony are ours.
 
 | Thing | Owner | Location |
 |---|---|---|
-| 17 project jobs (cron + systemd) | root | untouched, never edit |
+| 17 project jobs (cron + systemd) | root | untouched, never edit (copies: `project-jobs/`) |
 | Game timers A, B, C + job-agent | `deploy` (user units) | `~/.config/systemd/user/` |
 | job-agent code and venv | `deploy` | `~/rush/` |
 | `rush-status` | root, read-only | `/usr/local/bin/rush-status` |
@@ -92,7 +92,8 @@ has linger enabled (user units run without a login).
   start lands in the wrong second. Don't deploy during a game: deploys made starts up to
   0.9 s late on 23 and 24 Nov. `rush-status` is root-owned, so the user reinstalls it
   after a change. It also lists the sha256 of every deployed file (never `state/` or the
-  venv): after a deploy, compare them with `git ls-files cron-server | xargs sha256sum`.
+  venv): after a deploy, compare them with `git ls-files cron-server | xargs sha256sum`
+  (`setup-root.sh` and `project-jobs/` are never deployed).
 - `setup-root.sh` is for the user to run once as root. Never run or deploy it.
 - `agent-pause.sh SECONDS [DELAY]` (a test helper) stops job-agent for SECONDS: at once,
   waiting in the session (step 3), or after DELAY by a one-off timer of deploy's own systemd
@@ -100,6 +101,17 @@ has linger enabled (user units run without a login).
   game with nobody logged in (step 6: `ssh cron bash rush/agent-pause.sh 120 75`, then
   `test_game.py --agent-outage`). Run it only with the user's yes, and never from Start to
   Reveal.
+
+## The 17 project jobs' files
+
+- `show-project-jobs.sh` (read-only) prints the files on 10.13.2.4 that start the 17
+  project jobs, with each one's sha256, mode, text and base64. It hides a line that looks
+  like a secret, and that file then gets no base64.
+- `project-jobs/` holds the copies from 4 Dec 2026, each checked against the server's
+  sha256; its README maps them to the 17 jobs. They are for the record only: never
+  deployed (`deploy/cron.ps1` leaves them out) and never edited.
+- Run the script (`ssh cron bash rush/show-project-jobs.sh`) only with the user's yes, and
+  never from Start to Reveal.
 
 ## Line endings
 
